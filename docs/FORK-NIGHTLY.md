@@ -16,7 +16,7 @@ exact displayed-name artist ordering on legacy servers, and the signed fork pack
 
 ## Integrated upstream revision
 
-The current fork integrates official `main` at `03cb1f4f` (Android 0.18.0 development version).
+The current fork integrates official `main` at `af3b241b08b0f5c2bedb40458bb2b5b84e9808d1` (Android 0.19.0 development version).
 The PCM-preservation option is carried into the extracted `sendspin-kmp` module,
 alongside upstream 24-bit audio and format-aware buffer sizing. The fork retains
 immediate Pause/Stop, screen-on lyrics, newest-first albums, legacy artist sorting,
@@ -28,6 +28,14 @@ The PCM-preservation switch remains live alongside the new source configuration;
 resampling statistics remain available when soft correction is enabled. Screen-on
 lyrics, newest-first albums, exact-name legacy artist sorting, and signed nightly
 updates remain enabled.
+
+The 2026-12-06 integration adds official audiophile sample-rate selection, Sendspin
+clock/reconnect/audio-focus fixes, pinned lyrics, disc subtitles, and the settings
+navigation redesign. The fork still disables soft drift correction for local PCM
+output, keeps the screen on by default for lyrics, defaults albums to newest year,
+and uses exact displayed artist names on legacy servers. Nightly signing, package
+identity, and version-code ordering remain unchanged. The official sample-rate
+selection and the personal resampling switch coexist in LocalPlayerConfig.
 
 ## Signing setup (once)
 

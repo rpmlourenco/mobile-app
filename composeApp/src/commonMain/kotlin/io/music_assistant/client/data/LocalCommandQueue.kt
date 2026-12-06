@@ -1,6 +1,7 @@
 package io.music_assistant.client.data
 
 import co.touchlab.kermit.Logger
+import io.music_assistant.client.api.Answer
 import io.music_assistant.client.api.Request
 import io.music_assistant.client.ui.compose.common.action.PlayerAction
 import kotlinx.coroutines.CoroutineScope
@@ -34,14 +35,19 @@ import kotlin.concurrent.Volatile
  * A replay is sent once; a failure during replay is logged and dropped, so
  * a persistently failing command cannot spin the worker.
  *
+ * A command that the server answers with an error is not sent again: the server
+ * refused it, and [onRejected] gets its action so the caller can undo the
+ * optimistic state. The server sends no update for a refused command.
+ *
  * A command that starts or moves playback goes through [sendOrDrop] instead
  * and is never queued: replayed after an outage, it would move playback at a
  * moment the user no longer expects.
  */
 internal class LocalCommandQueue(
     private val isReady: StateFlow<Boolean>,
-    private val send: suspend (Request) -> Result<*>,
+    private val send: suspend (Request) -> Result<Answer>,
     scope: CoroutineScope,
+    private val onRejected: (PlayerAction) -> Unit = {},
     private val requestRecovery: () -> Unit,
 ) {
     private val log = Logger.withTag("Sendspin.LocalCommandQueue")
@@ -74,12 +80,17 @@ internal class LocalCommandQueue(
             // Enqueue first: the drain must see the entry when readiness flips.
             enqueue(action, request)
             requestRecovery()
+            // Readiness can flip between the check and the enqueue, and its wake-up then finds an
+            // empty queue. A second wake-up drains the entry, or does nothing while not ready.
+            wake.trySend(Unit)
             return
         }
-        if (send(request).isFailure) {
-            enqueue(action, request)
-            wake.trySend(Unit)
-        }
+        send(request)
+            .onSuccess { if (it.isError) onRejected(action) }
+            .onFailure {
+                enqueue(action, request)
+                wake.trySend(Unit)
+            }
     }
 
     /**
@@ -120,7 +131,9 @@ internal class LocalCommandQueue(
             queue.toList().also { queue.clear() }
         }
         entries.forEach { entry ->
-            send(entry.request).onFailure { log.w { "Replay of ${entry.request.command} failed: ${it.message}" } }
+            send(entry.request)
+                .onSuccess { if (it.isError) onRejected(entry.action) }
+                .onFailure { log.w { "Replay of ${entry.request.command} failed: ${it.message}" } }
             delay(REPLAY_SPACING_MS)
         }
         mutex.withLock { pending.value = queue.isNotEmpty() }

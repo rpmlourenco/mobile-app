@@ -1,4 +1,4 @@
-package io.music_assistant.client.ui.compose.settings
+package io.music_assistant.client.ui.compose.settings.sections
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -49,11 +49,12 @@ import io.music_assistant.client.ui.compose.common.items.labelRes
 import io.music_assistant.client.ui.compose.common.items.title
 import io.music_assistant.client.ui.compose.common.items.toItemAction
 import io.music_assistant.client.ui.compose.library.CustomizeLibraryCategoriesDialog
+import io.music_assistant.client.ui.compose.settings.CarActionsViewModel
+import io.music_assistant.client.ui.compose.settings.CarDspSettingsDialog
 import musicassistantclient.composeapp.generated.resources.Res
 import musicassistantclient.composeapp.generated.resources.common_cancel
 import musicassistantclient.composeapp.generated.resources.common_done
 import musicassistantclient.composeapp.generated.resources.default_click_dialog_save
-import musicassistantclient.composeapp.generated.resources.settings_car
 import musicassistantclient.composeapp.generated.resources.settings_car_bulk_for
 import musicassistantclient.composeapp.generated.resources.settings_car_dsp
 import musicassistantclient.composeapp.generated.resources.settings_car_enqueue_action
@@ -70,7 +71,7 @@ private val KIND_LABEL_WIDTH = 110.dp
  * per-browsable-kind bulk lists), and a "Tabs" row customizes the Android Auto root tabs.
  */
 @Composable
-fun CarSection() {
+fun CarSettingsSection() {
     val viewModel = koinViewModel<CarActionsViewModel>()
     var showSheet by remember { mutableStateOf(false) }
     var showEnqueue by remember { mutableStateOf(false) }
@@ -78,8 +79,7 @@ fun CarSection() {
     var showTabs by remember { mutableStateOf(false) }
     var showDsp by remember { mutableStateOf(false) }
 
-    SectionCard {
-        SectionTitle(stringResource(Res.string.settings_car))
+    SettingsSection {
         OutlinedButton(
             modifier = Modifier.fillMaxWidth(),
             onClick = { showTabs = true },

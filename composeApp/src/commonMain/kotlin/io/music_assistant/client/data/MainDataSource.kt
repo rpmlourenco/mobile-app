@@ -73,6 +73,7 @@ import io.music_assistant.client.utils.HasConnectionData
 import io.music_assistant.client.utils.SessionState
 import io.music_assistant.client.utils.currentTimeMillis
 import io.music_assistant.client.utils.resultAs
+import io.music_assistant.client.utils.resultAsEach
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
@@ -88,6 +89,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.distinctUntilChangedBy
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -471,6 +473,14 @@ class MainDataSource(
             LongFormSeekDefaults.FORWARD_SECONDS,
         )
 
+        // The server sends no event for a preference change, so a change from the web reaches
+        // the app on the next foreground. A session that reconnects re-reads them on connect.
+        launch {
+            apiClient.foregroundEvents
+                .filter { apiClient.isReadyForCommands.value }
+                .collect { updateUserPreferences() }
+        }
+
         // Re-fetch server players/queues after Sendspin registers (state → Ready).
         launch {
             localPlayerController.needsServerRefresh.collect { updatePlayersAndQueues() }
@@ -547,7 +557,10 @@ class MainDataSource(
                 }
         }
         launch {
-            apiClient.sessionState.collect { sessionState ->
+            // A server info refresh (`core_state_updated`) makes a new state of the same session.
+            // A re-subscribe would lose the events of the gap, so only a change of the connection,
+            // the auth step or the token counts.
+            apiClient.sessionState.distinctUntilChangedBy(::sessionKey).collect { sessionState ->
                 log.i { "SessionState changed: ${sessionState::class.simpleName}" }
 
                 when (sessionState) {
@@ -1239,17 +1252,22 @@ class MainDataSource(
     override val isReadyForCommands: StateFlow<Boolean>
         get() = apiClient.isReadyForCommands
 
-    override suspend fun sendRemotePlayerAction(data: PlayerData, action: PlayerAction) =
+    override suspend fun sendRemotePlayerAction(data: PlayerData, action: PlayerAction): Boolean =
         sendResolved(data, playerRequestFactory.resolve(data, action))
 
-    private suspend fun sendResolved(data: PlayerData, action: PlayerAction) {
-        val request = playerRequestFactory.buildRequest(data, action) ?: return
+    /** True if the server took the request: it answered, and not with an error. */
+    private suspend fun sendResolved(data: PlayerData, action: PlayerAction): Boolean {
+        val request = playerRequestFactory.buildRequest(data, action) ?: return false
         val result = apiClient.sendRequest(request)
         if (result.isFailure) {
             log.e(
                 result.exceptionOrNull(),
             ) { "Failed to send player action request for ${data.player.name}: $action" }
         }
+        // A received RPC error is still a successful transport response.
+        val taken = result.getOrNull()?.json?.containsKey("error_code") == false
+        if (result.isSuccess && !taken) log.w { "The server rejected $action for ${data.player.name}" }
+        return taken
     }
 
     /**
@@ -1677,7 +1695,7 @@ class MainDataSource(
         log.i { "Updating players and queues" }
         launch {
             apiClient.sendRequest(Request.Player.all())
-                .resultAs<List<ServerPlayer>>()?.let { playerFactory.createList(it) }
+                .resultAsEach<ServerPlayer>()?.let { playerFactory.createList(it) }
                 ?.let { list ->
                     val visiblePlayers = list.filter { it.isListed }
                     _serverPlayers.update {
@@ -1699,7 +1717,7 @@ class MainDataSource(
         }
         launch {
             apiClient.sendRequest(Request.Queue.all())
-                .resultAs<List<ServerQueue>>()?.let { queueFactory.createList(it) }?.let { list ->
+                .resultAsEach<ServerQueue>()?.let { queueFactory.createList(it) }?.let { list ->
                     var mergedSnapshot = list
                     _queueInfos.update { retained ->
                         mergeFullQueueSnapshot(retained, list).also { mergedSnapshot = it }
@@ -1816,7 +1834,11 @@ class MainDataSource(
 
                         is DataState.Data -> DataState.Data(
                             currentState.data.map { playerData ->
-                                if (playerData.player.id == fullData.player.id) {
+                                // Items belong to the queue: a sync child shows the queue of its
+                                // leader, so every row of the queue gets them.
+                                if (playerData.player.id == fullData.player.id ||
+                                    playerData.queueId == queueInfo.id
+                                ) {
                                     // `info` is owned by the combine() over
                                     // `_queueInfos`/`localData`; only swap in the
                                     // freshly loaded items here. Writing `info`
@@ -1993,3 +2015,11 @@ class MainDataSource(
         }
     }
 }
+
+private fun sessionKey(state: SessionState): Any = (state as? SessionState.Connected)?.let {
+    when (val dcs = it.dataConnectionState) {
+        is DataConnectionState.Authenticated -> it::class to dcs.token
+        is DataConnectionState.AwaitingAuth -> it::class to dcs.authProcessState
+        DataConnectionState.AwaitingServerInfo -> it::class to dcs
+    }
+} ?: state

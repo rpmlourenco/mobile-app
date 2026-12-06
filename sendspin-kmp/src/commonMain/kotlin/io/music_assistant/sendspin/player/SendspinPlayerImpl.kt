@@ -10,10 +10,12 @@ import io.music_assistant.sendspin.api.FailureCause
 import io.music_assistant.sendspin.api.LocalPlayerConfig
 import io.music_assistant.sendspin.api.PlayerEvent
 import io.music_assistant.sendspin.api.PlayerState
+import io.music_assistant.sendspin.api.SampleRateRange
 import io.music_assistant.sendspin.api.SendspinDeps
 import io.music_assistant.sendspin.api.SendspinPlayer
 import io.music_assistant.sendspin.api.SourceConfig
 import io.music_assistant.sendspin.api.SourceDialect
+import io.music_assistant.sendspin.api.SourceSignal
 import io.music_assistant.sendspin.api.SourceStatus
 import io.music_assistant.sendspin.api.StopCause
 import io.music_assistant.sendspin.api.WarningCode
@@ -107,7 +109,7 @@ internal class SendspinPlayerImpl(
     /** Noise primitives; a test seam only, the app never chooses them. */
     private val crypto: NoiseCrypto = CryptographyKotlinNoiseCrypto(),
     /** One connector per enabled lifetime; injectable so tests can watch its close. */
-    private val connectorFactory: (HttpClient) -> TransportConnector = TransportConnector::ktor,
+    private val connectorFactory: (HttpClient) -> TransportConnector = { TransportConnector.ktor(it, deps.clock) },
 ) : SendspinPlayer {
     private val logger = Logger.withTag("Sendspin.Player")
     private val _state = MutableStateFlow<PlayerState>(PlayerState.Disabled)
@@ -135,10 +137,11 @@ internal class SendspinPlayerImpl(
         val deviceName: String,
         val codecs: List<AudioCodec>,
         val bitDepth: Int,
+        val sampleRates: SampleRateRange,
         val bufferSeconds: Int,
         val source: SourceConfig?,
     ) {
-        fun formats(supports: (AudioCodec) -> Boolean) = advertisedFormats(codecs, bitDepth, supports)
+        fun formats(supports: (AudioCodec) -> Boolean) = advertisedFormats(codecs, bitDepth, sampleRates, supports)
     }
 
     /**
@@ -222,6 +225,7 @@ internal class SendspinPlayerImpl(
                         it.deviceName,
                         it.codecPreference,
                         it.bitDepth,
+                        it.sampleRates,
                         it.bufferSeconds,
                         // The 9.x wire has a different, older source role.
                         it.source.takeIf { _ -> it.endpoint.wire == WireVersion.SPEC_1_0 },
@@ -231,7 +235,14 @@ internal class SendspinPlayerImpl(
                 .collectLatest { key ->
                     pipeline.capacityBytes = key.capacityBytes()
                     session.source.value = key.source?.let { source ->
-                        SourceStreamer(source, deps.encoders, clockSync, deps.clock, deps.audioDispatcher, sourceHealth)
+                        SourceStreamer(
+                            source,
+                            deps.encoders,
+                            clockSync,
+                            deps.clock,
+                            deps.audioDispatcher,
+                            sourceHealth,
+                        )
                     }
                     supervisor.run(
                         endpoint = key.endpoint,
@@ -287,12 +298,6 @@ internal class SendspinPlayerImpl(
             sourceSupport = key.source?.dialect?.let(::sourceSupportFor),
         )
 
-        /** Spec 1.0.0-rc1 activates the role only with this object; the current spec forbids it. */
-        private fun sourceSupportFor(dialect: SourceDialect): SourceSupport? = when (dialect) {
-            SourceDialect.SPEC -> null
-            SourceDialect.RC1 -> SourceSupport(SourceFeatures(lineSense = true))
-        }
-
         override fun onReady(info: SessionInfo) {
             serverName = info.serverName
             newConnection = true
@@ -306,7 +311,7 @@ internal class SendspinPlayerImpl(
 
         override suspend fun onMessage(message: ServerMessage) {
             when (message) {
-                is ServerMessage.Time -> clockSync.onReply(message.payload)
+                is ServerMessage.Time -> clockSync.onReply(message.payload, message.receivedAtMicros)
                 is ServerMessage.StreamStart -> message.player?.let { format ->
                     if (held.value) _events.tryEmit(PlayerEvent.StreamStartedWhileHeld(playerId))
                     pipeline.apply(
@@ -358,13 +363,17 @@ internal class SendspinPlayerImpl(
 
         /**
          * Spec 1.0.0-rc1: `available` only once the time filter has converged (the
-         * server starts no stream before it), then again on every change. The reported
+         * server starts no stream before it), then again on every change of the delay or of
+         * the source signal. The first report of a connection always says `present`. The reported
          * delay is informational for the server's send-ahead; the scheduler still applies
          * the signed [LocalPlayerConfig.userDelayMs] itself.
          */
+        @OptIn(ExperimentalCoroutinesApi::class)
         private suspend fun reportSpecState(session: NoiseSession) {
             while (!clockSync.isConverged) delay(CLOCK_POLL_MILLIS)
-            config.filterNotNull().map { it.userDelayMs }.distinctUntilChanged().collect { delayMs ->
+            val delays = config.filterNotNull().map { it.userDelayMs }
+            val signals = source.flatMapLatest { it?.signal ?: flowOf(null) }
+            combine(delays, signals, ::Pair).distinctUntilChanged().collect { (delayMs, signal) ->
                 session.send(
                     WireCodec.encode(
                         ClientStateMessage(
@@ -374,7 +383,7 @@ internal class SendspinPlayerImpl(
                                     requiredLeadTimeMs = REQUIRED_LEAD_TIME_MS,
                                     minBufferMs = MIN_BUFFER_MS,
                                 ),
-                                source = SourceStateObject.PRESENT.takeIf { source.value != null },
+                                source = signal?.let(::sourceStateOf),
                                 available = true,
                             ),
                         ),
@@ -382,6 +391,11 @@ internal class SendspinPlayerImpl(
                 )
                 source.value?.onStateReported()
             }
+        }
+
+        private fun sourceStateOf(signal: SourceSignal) = when (signal) {
+            SourceSignal.Present -> SourceStateObject.PRESENT
+            SourceSignal.Absent -> SourceStateObject.ABSENT
         }
 
         private suspend fun watchClockQuality() {
@@ -404,12 +418,18 @@ internal class SendspinPlayerImpl(
         @OptIn(ExperimentalCoroutinesApi::class)
         suspend fun publishState() {
             val sourceStatus = source.flatMapLatest { it?.status ?: flowOf(SourceStatus.Off) }
-            combine(supervisor.state, pipeline.status, sourceStatus) { connection, audio, source ->
+            val sourceSignal = source.flatMapLatest { it?.signal ?: flowOf(SourceSignal.Present) }
+            combine(
+                supervisor.state,
+                pipeline.status,
+                sourceStatus,
+                sourceSignal,
+            ) { connection, audio, source, signal ->
                 when (connection) {
                     ConnectionState.Idle -> PlayerState.Connecting(0)
                     is ConnectionState.Connecting -> PlayerState.Connecting(connection.attempt)
                     is ConnectionState.Active ->
-                        PlayerState.Connected(playerId, serverName, clockSync.quality(), audio, source)
+                        PlayerState.Connected(playerId, serverName, clockSync.quality(), audio, source, signal)
                     is ConnectionState.Backoff -> PlayerState.Reconnecting(
                         connection.attempt,
                         connection.retryAtMicros / 1_000,
@@ -455,6 +475,12 @@ internal class SendspinPlayerImpl(
     }
 
     internal companion object {
+        /** Spec 1.0.0-rc1 activates the role only with this object; the current spec forbids it. */
+        fun sourceSupportFor(dialect: SourceDialect): SourceSupport? = when (dialect) {
+            SourceDialect.SPEC -> null
+            SourceDialect.RC1 -> SourceSupport(SourceFeatures(lineSense = true))
+        }
+
         const val STATE_REPORT_MILLIS = 2_000L
         const val CLOCK_UNSTABLE_MICROS = 60_000_000L
         const val CLOCK_POLL_MILLIS = 100L

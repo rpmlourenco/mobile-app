@@ -1,7 +1,9 @@
-# Settings Screen
+# Settings Screens
 
-The Settings screen connects the app to a server, signs the user in, and holds the local player settings and the
-app settings.
+The app has two screens in the settings area. The **Connect** screen connects the app to a server and signs the
+user in. The **Settings** screen holds the server info, sign-in, the local player settings and the app settings.
+`TopLevelNavRoot` routes between them: `Nav.Connect` while the session is disconnected, the auth failed or the
+user logged out; `Nav.Settings` is reached from the home screen once connected.
 
 ## Files
 
@@ -9,55 +11,60 @@ All paths are under `composeApp/src/commonMain/kotlin/io/music_assistant/client/
 
 | File | Content |
 |------|---------|
-| `ui/compose/settings/SettingsScreen.kt` | `SettingsScreen` and the connection, server, login and Misc sections |
-| `ui/compose/settings/SettingsViewModel.kt` | Connection, discovery, history, client certificate, log sharing, Misc settings |
-| `ui/compose/settings/sections/Sendspin.kt` | `SendspinSettingsSection` and its subsections |
+| `ui/compose/settings/ConnectScreen.kt` | `ConnectScreen`: logo, exit button, `ConnectionMethodTabs` and the other connection form components, Logs section |
+| `ui/compose/settings/SettingsScreen.kt` | `SettingsNavRoot`: the settings menu (`SettingsMenuScreen`) and the nested nav (`Nav`) for the sub-pages |
+| `ui/compose/settings/SettingsItem.kt` | `SettingsItem`: a menu card with icon, title and subtitle |
+| `ui/compose/settings/SettingsViewModel.kt` | Connection, discovery, history, client certificate, Misc settings |
+| `ui/compose/settings/LogsViewModel.kt` | Log and crash log sharing |
+| `ui/compose/settings/sections/SettingsSection.kt` | `SettingsSection` and `SettingsSectionTitle` (the title can hold an enable switch) |
+| `ui/compose/settings/sections/AboutSettingsSection.kt` | About description and app version |
+| `ui/compose/settings/sections/ConnectionSettingsSection.kt` | `ServerInfoSection` and `LoginSection` for a connected session |
+| `ui/compose/settings/sections/InterfaceSettingsSection.kt` | Accent color picker |
+| `ui/compose/settings/sections/LogsSection.kt` | Share logs and crash logs |
+| `ui/compose/settings/sections/MiscSettingsSection.kt` | Landscape and volume key settings |
+| `ui/compose/settings/sections/SendspinSettingsSection.kt` | `SendspinSettingsSection` and its subsections |
 | `ui/compose/settings/SendspinSettingsViewModel.kt` | Local player settings, with a draft |
+| `ui/compose/settings/sections/CarSettingsSection.kt` | `CarSettingsSection` |
 | `ui/compose/settings/sections/DiscoveredServersList.kt` | Servers found with mDNS |
 | `ui/compose/settings/ClientCertificateRow.kt` | `ClientCertificateSetting` (expect) and `ClientCertificateRow` |
-| `ui/compose/settings/AccentColorSection.kt` | Accent color picker |
-| `ui/compose/settings/CarActionsSettings.kt` | `CarSection` |
 | `ui/compose/auth/AuthenticationPanel.kt` | Provider tabs, login forms, signed-in user, logout |
 | `ui/compose/auth/AuthenticationViewModel.kt` | Provider list and login actions |
 | `auth/AuthenticationManager.kt` | Login, token, OAuth and logout logic (`AuthCoordinator`) |
 
 ## ViewModels
 
-- `SettingsViewModel` gets the service client, the settings repository, the log and file sharers, the local
-  network permission gate, the mDNS browser and the app version.
+- `SettingsViewModel` gets the service client, the settings repository, the local network permission gate and
+  the mDNS browser.
+- `LogsViewModel` gets the log sharer and the file sharer. It exposes `hasCrashLog` and `isPreparingShare`,
+  and shares or deletes the logs. `LogsSection` injects it with `koinViewModel()`.
 - `AuthenticationViewModel` gets the `AuthCoordinator` (`AuthenticationManager`) and the session state flow.
   It loads the provider list again for each new connection. It does not load it while the auth state is
   `Failed`, so the error stays on screen.
 - `SendspinSettingsViewModel` gets the settings repository and a check that tells if the local player plays.
   It exposes `enabled`, `draft`, `isSavable`, `isResettable` and `isConfirmationPending`.
 
-## Screen layout
+## Connect screen
 
-The screen shows these parts from top to bottom:
+`ConnectScreen` shows while the user is not signed in. From top to bottom:
 
-1. `AppVersionSection`: the app version and a link to the app documentation.
-2. "Exit app" button, if the user is not signed in.
+1. A close (X) button at the top left. It exits the app.
+2. The app logo and name.
 3. The part that the session state selects:
 
 | Session state | Content |
 |---------------|---------|
-| `Disconnected` | `AboutSection`, the local network onboarding card, `ConnectionMethodTabs`, the connection error |
+| `Disconnected` | The local network onboarding card, `ConnectionMethodTabs`, the connection error |
 | `Connecting`, `Reconnecting` | `ConnectingSection` with a Cancel button |
-| `Connected` | `ServerInfoSection`, `LoginSection` |
-| `Connected` and `Authenticated` | Also `SendspinSettingsSection`, and `CarSection` if the local player is on |
+| `Connected` | `ConnectionSettingsSection` (server info and login) |
 
-4. `AccentColorSection`, always.
-5. `MiscSection`, always.
+4. `LogsSection`, always.
 
-The back button and the back gesture go to the home screen only if the user is signed in. Otherwise back exits
-the app. The light, system and dark toggle is in the top bar (`ThemeChooser`).
-
-## Connection
+### Connection
 
 `ConnectionMethodTabs` has two tabs: "Direct" and "WebRTC" (Remote Access, marked experimental). The tab is the
 `preferredConnectionMethod` setting.
 
-### Direct tab
+#### Direct tab
 
 - `DiscoveredServersList` is above the fields:
   - A Music Assistant server advertises `_mass._tcp`. The TXT record holds the server info of `get_server_info`.
@@ -81,14 +88,14 @@ the app. The light, system and dark toggle is in the top bar (`ThemeChooser`).
 - History button. It opens `ConnectionHistoryDialog`. A row fills the fields of its tab. Delete removes the row
   and the token of its server.
 
-### WebRTC tab
+#### WebRTC tab
 
 - Remote ID field, with a QR scanner button. The app converts the ID to uppercase and checks it with
   `RemoteId.isValid`.
 - Connect button and history button, as on the Direct tab.
 - See `.claude/webrtc-completion-summary.md` for the connection.
 
-### Automatic retry
+#### Automatic retry
 
 The screen retries one time after `Disconnected.Error`. It does not retry for Remote Access.
 
@@ -97,7 +104,7 @@ The screen retries one time after `Disconnected.Error`. It does not retry for Re
   fields. The first attempt on a new install can fail because of the permission prompt.
 - The flag stays set while the screen is open.
 
-### Client certificate (mTLS)
+#### Client certificate (mTLS)
 
 - `ClientCertificateSetting` is an expect composable. Both platforms use `ClientCertificateRow`, which shows
   the alias with **Choose** and **Clear**.
@@ -108,6 +115,24 @@ The screen retries one time after `Disconnected.Error`. It does not retry for Re
 - If a backup brings back the alias without the Keychain item, the iOS row clears the alias.
 - The app keeps one certificate (`SettingsRepository.clientCertificateAlias`) for all servers.
 - See the HTTP Clients section of `.claude/architecture.md` for the TLS clients.
+
+## Settings screen
+
+`SettingsNavRoot` hosts a nested `NavDisplay` with its own back stack (`Nav`). `Nav.Root` shows
+`SettingsMenuScreen`: a list of `SettingsItem` cards — Connection, Local player, Car (only if the local player
+is on), Interface, About, Logs. Tapping a card pushes the matching `Nav` entry, whose page shows the section:
+
+- `Nav.Connection`: `ConnectionSettingsSection` (`ServerInfoSection` and `LoginSection` for the connected
+  session, with the Disconnect button).
+- `Nav.Sendspin`: `SendspinSettingsSection`.
+- `Nav.Car`: `CarSettingsSection`, if the local player is on.
+- `Nav.Interface`: `InterfaceSettingsSection` (accent color) and `MiscSettingsSection`.
+- `Nav.About`: `AboutSettingsSection`: the app description, the app version and a link to the app documentation.
+- `Nav.Logs`: `LogsSection` with `showTitle = false` (the top bar already shows the title).
+
+The top bar title follows the current `Nav` entry. The back button and the back gesture pop the inner back
+stack; from `Nav.Root` they call `onBack`, which pops `Nav.Settings` in `TopLevelNavRoot` and returns to the
+home screen.
 
 ## Server info
 
@@ -172,8 +197,8 @@ authorization.
 1. The user taps Logout. `AuthenticationViewModel.logout` calls `AuthenticationManager.logout`.
 2. The manager deletes the token of the current server and calls `ServiceClient.logout`.
 3. The client sets `AuthProcessState.LoggedOut`, removes the user and sends `auth/logout`.
-4. The server revokes the token and closes the socket. The client connects again without a login, and the
-   panel shows the login form.
+4. The server revokes the token and closes the socket. The client connects again without a login, and
+   `TopLevelNavRoot` routes back to the Connect screen, which shows the login form.
 
 The app does not disconnect on logout. A provider load that the logout started stops with the old socket.
 
@@ -184,12 +209,16 @@ token stays in the settings, so the next connection signs in with it.
 
 ## Local player
 
-`SendspinSettingsSection` controls the built-in Sendspin player.
+`SendspinSettingsSection` controls the built-in Sendspin player. Like the other sections it is a `SettingsSection`
+whose `SettingsSectionTitle` holds the switch.
 
 - The switch in the title turns the local player on or off (`sendspinEnabled`). It applies at once.
 - `DeviceNameSection`: the player name. The clear button restores "My Phone".
 - `CodecPreferenceSection`: Opus, FLAC or PCM.
 - `HiResAudioSection`: 24-bit audio. It is off where `supportsHiResAudio` is false, and for Opus.
+- `AudiophileModeSection`: audiophile mode (`SendspinPlayerSettings.sampleRates`, `SampleRateRange.HIGH`).
+  It is off for Opus, and it does not depend on 24-bit audio. Turning it on shows a dialog first: the mode
+  helps only with a USB DAC or another output above 48 kHz, and the data and the buffer grow up to 4 times.
 - "Advanced Configuration" opens:
   - `CustomConnectionSection` with `ConnectionFieldsSection`: a custom Sendspin server (`ws://` or `wss://`,
     host, port 8095 by default, path `/sendspin` by default), and "Sign in through Music Assistant".
@@ -206,10 +235,12 @@ a token, so the player connects only after sign-in. See the Sendspin section of 
 
 ## Car
 
-`CarSection` shows only while the user is signed in and the local player is on. It has the car tabs, the car
+`CarSettingsSection` shows only while the local player is on. It has the car tabs, the car
 item actions and, with `canConfigurePlayers`, the car DSP actions.
 
-## Accent color
+## Interface
+
+`InterfaceSettingsSection` holds the accent color picker:
 
 - One swatch for each `AccentColor` that the platform can give, in the primary color of that accent in the
   current theme. The line under the swatches names the current choice.
@@ -218,7 +249,15 @@ item actions and, with `canConfigurePlayers`, the car DSP actions.
 
 ## Misc
 
+`MiscSettingsSection` holds:
+
 - "Allow landscape on all devices".
 - "Volume buttons control the selected player", only where `supportsVolumeKeyRouting` is true (Android). See
   `.claude/volume-control.md`.
+
+## Logs
+
+`LogsSection` is its own section on both the Connect screen and the Settings screen. It gets a `LogsViewModel`
+with `koinViewModel()` and collects `hasCrashLog` and `isPreparingShare` from it:
+
 - "Share logs". If a crash log exists, "Share crash logs" and a delete button.

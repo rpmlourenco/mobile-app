@@ -105,6 +105,8 @@ Below the progress bar, the expanded view can show these items:
 
 If the current track has lyrics, tap the **lyrics button** next to the title to show the lyrics. For a podcast episode, the same button shows the transcript, on server 2.11 or later.
 
+The lyrics close when the track changes. To keep the lyrics open from track to track, tap the **pin button** at the top of the lyrics. If a track has no lyrics, the pinned view shows "No lyrics". Tap the pin button again to let the lyrics close with the track.
+
 ## Volume Control
 
 The expanded view shows a volume slider for a player that supports volume control.
@@ -214,5 +216,7 @@ The expanded view shows the full control row:
 | **↺ Repeat** | Change the repeat mode |
 
 For an audiobook or a podcast episode, **Rewind 10s** and **Forward 30s** show instead of **Shuffle** and **Repeat**.
+
+When you play an audiobook or an audiobook series from the app, the app sets the repeat mode of the queue to off. Repeat on an audiobook makes a seek or a chapter change start the book from the beginning.
 
 While a play request runs, a ring turns around the play button. The ring also shows when a different app starts playback on the same queue.
