@@ -9,7 +9,8 @@ It builds the checked-out fork commit and does not automatically merge upstream.
 
 The local player disables soft drift resampling to preserve PCM samples between
 hard alignment corrections. Both the new smoothed resampler and its zero-drift
-continuity path are bypassed in this mode. The Android pause fade was removed;
+continuity path are bypassed in this mode. The 10 ms PCM fade-in is also bypassed
+so a new stream starts with the original samples. The Android pause fade was removed;
 upstream's immediate local Pause/Stop and hold/reconnect handling apply.
 Other personal changes retain the screen-on lyrics default, newest-first albums,
 exact displayed-name artist ordering on legacy servers, and the signed fork package.

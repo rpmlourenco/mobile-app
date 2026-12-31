@@ -41,7 +41,7 @@ public data class LocalPlayerConfig(
      * false fails there with [FailureCause.IncompatibleProtocol].
      */
     val player: Boolean = true,
-    /** Disable soft resampling when preserving PCM samples takes priority over group alignment. */
+    /** Disable soft resampling and the PCM fade-in when preserving samples takes priority. */
     val softDriftCorrectionEnabled: Boolean = true,
 ) {
     init {

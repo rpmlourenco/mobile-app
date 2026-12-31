@@ -399,7 +399,13 @@ internal class Scheduler(
     private fun write(out: SinkHandle, pcm: ByteArray, offset: Int = 0, length: Int = pcm.size): Boolean {
         val fmt = format ?: return false
         checkLoopGap()
-        fadeIn?.apply(pcm, offset, length)
+        // The standalone mode also preserves the first PCM frames after a restart.
+        // Discard the pending ramp so a live mode change cannot fade mid-stream.
+        if (pipeline.softDriftCorrectionEnabled) {
+            fadeIn?.apply(pcm, offset, length)
+        } else {
+            fadeIn?.cancel()
+        }
         var at = offset
         val end = offset + length
         while (at < end) {

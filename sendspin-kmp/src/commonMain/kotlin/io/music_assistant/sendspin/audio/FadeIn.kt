@@ -20,6 +20,10 @@ internal class FadeIn(format: SinkFormat) {
         position = 0
     }
 
+    fun cancel() {
+        position = fadeFrames
+    }
+
     /** Scales [length] bytes of [pcm] from [offset] in place. */
     fun apply(pcm: ByteArray, offset: Int, length: Int) {
         val frames = minOf(length / bytesPerFrame, fadeFrames - position)
