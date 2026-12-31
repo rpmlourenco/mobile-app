@@ -15,7 +15,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
@@ -40,20 +39,19 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.music_assistant.client.auth.AuthState
 import io.music_assistant.client.data.model.server.AuthProvider
-import io.music_assistant.client.data.model.server.User
 import musicassistantclient.composeapp.generated.resources.Res
 import musicassistantclient.composeapp.generated.resources.auth_authenticating
 import musicassistantclient.composeapp.generated.resources.auth_authorize_ha
 import musicassistantclient.composeapp.generated.resources.auth_hide_password
 import musicassistantclient.composeapp.generated.resources.auth_hide_token
 import musicassistantclient.composeapp.generated.resources.auth_loading_providers
-import musicassistantclient.composeapp.generated.resources.auth_logged_in_as
 import musicassistantclient.composeapp.generated.resources.auth_login
-import musicassistantclient.composeapp.generated.resources.auth_logout
 import musicassistantclient.composeapp.generated.resources.auth_password
 import musicassistantclient.composeapp.generated.resources.auth_retry_providers
 import musicassistantclient.composeapp.generated.resources.auth_show_password
 import musicassistantclient.composeapp.generated.resources.auth_show_token
+import musicassistantclient.composeapp.generated.resources.auth_sign_in_with
+import musicassistantclient.composeapp.generated.resources.auth_sign_in_with_password_or_token
 import musicassistantclient.composeapp.generated.resources.auth_token
 import musicassistantclient.composeapp.generated.resources.auth_token_hint
 import musicassistantclient.composeapp.generated.resources.auth_use_password
@@ -66,101 +64,105 @@ import org.koin.compose.viewmodel.koinViewModel
 fun AuthenticationPanel(
     viewModel: AuthenticationViewModel = koinViewModel(),
     modifier: Modifier = Modifier,
-    user: User?,
 ) {
     val providers by viewModel.providers.collectAsStateWithLifecycle()
     val authState by viewModel.authState.collectAsStateWithLifecycle()
-    // Shown while the error is the current state. A retry of the provider load, a new
-    // login attempt and a reconnect all replace it.
-    val loginError = (authState as? AuthState.Error)?.message
+    // Shown while the error is the current state. A new login attempt replaces it. A retry of
+    // the provider load and a reconnect replace it too, unless a browser sign-in was refused.
+    val loginError = (authState as? AuthState.Error)?.message?.string()
+    val (tabs, others) = providers.partition { it.type == "builtin" || it.type == "homeassistant" }
 
     Column(modifier = modifier.fillMaxWidth()) {
-        user?.let {
-            Text(
-                text = stringResource(Res.string.auth_logged_in_as, user.description),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onBackground,
-                modifier = Modifier.padding(bottom = 12.dp),
-            )
-
-            OutlinedButton(
-                modifier = Modifier.fillMaxWidth(),
-                onClick = { viewModel.logout() },
+        if (tabs.isNotEmpty()) {
+            var selectedTab by remember(key1 = providers) { mutableIntStateOf(0) }
+            // Provider tabs
+            PrimaryTabRow(
+                selectedTabIndex = selectedTab,
             ) {
-                Text(stringResource(Res.string.auth_logout))
-            }
-        } ?: run {
-            // Show provider selection and auth UI
-            if (providers.isNotEmpty()) {
-                var selectedTab by remember(key1 = providers) { mutableIntStateOf(0) }
-                // Provider tabs
-                PrimaryTabRow(
-                    selectedTabIndex = selectedTab,
-                ) {
-                    providers.forEachIndexed { index, provider ->
-                        when (provider.type) {
-                            "builtin" -> Tab(
-                                selected = index == selectedTab,
-                                onClick = { selectedTab = index },
-                                text = {
-                                    Text("Music Assistant")
-                                },
-                            )
-
-                            "homeassistant" -> Tab(
-                                selected = index == selectedTab,
-                                onClick = { selectedTab = index },
-                                text = {
-                                    Text("Home Assistant")
-                                },
-                            )
-
-                            else -> Unit
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(16.dp))
-
-                // Show provider-specific UI
-                providers.getOrNull(selectedTab)?.let { provider ->
+                tabs.forEachIndexed { index, provider ->
                     when (provider.type) {
-                        "builtin" -> BuiltinAuthForm(viewModel, provider)
-                        "homeassistant" -> Button(
-                            modifier = Modifier.fillMaxWidth(),
-                            onClick = { viewModel.login(provider) },
-                            enabled = authState !is AuthState.Loading,
-                        ) {
-                            Text(stringResource(Res.string.auth_authorize_ha))
-                        }
+                        "builtin" -> Tab(
+                            selected = index == selectedTab,
+                            onClick = { selectedTab = index },
+                            text = {
+                                Text("Music Assistant")
+                            },
+                        )
+
+                        "homeassistant" -> Tab(
+                            selected = index == selectedTab,
+                            onClick = { selectedTab = index },
+                            text = {
+                                Text("Home Assistant")
+                            },
+                        )
 
                         else -> Unit
                     }
                 }
-            } else {
-                // No providers loaded yet - show loading or retry
-                Text(
-                    modifier = Modifier.fillMaxWidth().padding(16.dp),
-                    text = stringResource(Res.string.auth_loading_providers),
-                    textAlign = TextAlign.Center,
-                )
-                Button(
-                    modifier = Modifier.fillMaxWidth(),
-                    onClick = { viewModel.loadProviders() },
-                ) {
-                    Text(stringResource(Res.string.auth_retry_providers))
-                }
             }
 
-            // Show loading state
-            if (authState is AuthState.Loading) {
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    modifier = Modifier.fillMaxWidth(),
-                    text = stringResource(Res.string.auth_authenticating),
-                    textAlign = TextAlign.Center,
-                )
+            Spacer(modifier = Modifier.height(16.dp))
+
+            // Show provider-specific UI
+            tabs.getOrNull(selectedTab)?.let { provider ->
+                when (provider.type) {
+                    "builtin" -> BuiltinAuthForm(viewModel, provider)
+                    "homeassistant" -> Button(
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = { viewModel.login(provider) },
+                        enabled = authState !is AuthState.Loading,
+                    ) {
+                        Text(stringResource(Res.string.auth_authorize_ha))
+                    }
+
+                    else -> Unit
+                }
             }
+        }
+
+        others.filter { it.requiresRedirect }.forEach { provider ->
+            Button(
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                onClick = { viewModel.login(provider) },
+                enabled = authState !is AuthState.Loading,
+            ) {
+                Text(stringResource(Res.string.auth_sign_in_with, provider.name ?: provider.id))
+            }
+        }
+
+        if (providers.hidesPasswordForm()) {
+            TextButton(
+                modifier = Modifier.fillMaxWidth(),
+                onClick = viewModel::showPasswordForm,
+            ) {
+                Text(stringResource(Res.string.auth_sign_in_with_password_or_token))
+            }
+        }
+
+        if (providers.isEmpty()) {
+            // No providers loaded yet - show loading or retry
+            Text(
+                modifier = Modifier.fillMaxWidth().padding(16.dp),
+                text = stringResource(Res.string.auth_loading_providers),
+                textAlign = TextAlign.Center,
+            )
+            Button(
+                modifier = Modifier.fillMaxWidth(),
+                onClick = { viewModel.loadProviders() },
+            ) {
+                Text(stringResource(Res.string.auth_retry_providers))
+            }
+        }
+
+        // Show loading state
+        if (authState is AuthState.Loading) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                modifier = Modifier.fillMaxWidth(),
+                text = stringResource(Res.string.auth_authenticating),
+                textAlign = TextAlign.Center,
+            )
         }
 
         loginError?.let {

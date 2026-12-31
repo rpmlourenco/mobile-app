@@ -22,8 +22,20 @@ android {
         applicationId = "io.music_assistant.client"
         minSdk = libs.versions.android.minSdk.get().toInt()
         targetSdk = libs.versions.android.targetSdk.get().toInt()
-        versionCode = 21
+        versionCode = 22
         versionName = appVersionName
+    }
+    // `play` is the Google Play build. `fdroid` has no Google Play services: it binds no watch
+    // link and no QR scanner (`storeModule`). CI checks its runtime classpath for them.
+    flavorDimensions += "store"
+    productFlavors {
+        create("play") {
+            dimension = "store"
+            isDefault = true
+        }
+        create("fdroid") {
+            dimension = "store"
+        }
     }
     packaging {
         resources {
@@ -94,6 +106,7 @@ android {
         abi {
             isEnable = gradle.startParameter.taskNames.any {
                 it.contains("assembleRelease", ignoreCase = true) ||
+                    it.contains("assemblePlayRelease", ignoreCase = true) ||
                     it.contains("SelfSignedRelease", ignoreCase = true)
             }
             reset()
@@ -137,17 +150,22 @@ dependencies {
     implementation(libs.androidx.car.app)
     implementation(libs.coil)
     implementation(libs.kermit)
+    "playImplementation"(project(":watch-contract"))
+    "playImplementation"(libs.play.services.wearable)
+    "playImplementation"(libs.easyqrscan)
     debugImplementation(libs.compose.ui.tooling)
     debugImplementation(libs.androidx.compose.ui.test.manifest)
 
     testImplementation(project(":nav"))
     testImplementation(project(":ui-utils"))
+    testImplementation(project(":room-correction"))
     testImplementation(project(":sendspin-kmp"))
     testImplementation(libs.junit)
     testImplementation(libs.kotlin.test)
     testImplementation(libs.androidx.compose.ui.test.junit4)
     testImplementation(libs.coil.compose)
     testImplementation(libs.robolectric)
+    testImplementation(libs.settings.multiplatform)
     testImplementation(libs.ktor.client.json)
     testImplementation(libs.ktor.client.mock)
     testImplementation(libs.koin.test)

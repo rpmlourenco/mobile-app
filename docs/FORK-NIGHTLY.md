@@ -16,7 +16,16 @@ exact displayed-name artist ordering on legacy servers, and the signed fork pack
 
 ## Integrated upstream revision
 
-The current fork integrates official `main` at `af3b241b08b0f5c2bedb40458bb2b5b84e9808d1` (Android 0.19.0 development version).
+The current fork integrates official `main` at `faa1a526003d10fbc6587c2e58cfdc711eba5352` (Android 1.1.0 development version).
+
+The 2026-12-31 integration uses the Play flavor for the signed nightly so that
+watch connectivity and QR scanning remain available. It keeps the same package,
+signing configuration and version-code formula. The expanded player keeps the screen
+awake by default while lyrics are visible, with its own toggle still available.
+Local playback accepts the new server volume controls while retaining the fork's
+PCM behavior. The legacy artist order and newest-first albums remain in place.
+
+The previous integration used `af3b241b08b0f5c2bedb40458bb2b5b84e9808d1` (0.19.0).
 The PCM-preservation option is carried into the extracted `sendspin-kmp` module,
 alongside upstream 24-bit audio and format-aware buffer sizing. The fork retains
 immediate Pause/Stop, screen-on lyrics, newest-first albums, legacy artist sorting,
@@ -121,7 +130,7 @@ $env:NIGHTLY_KEYSTORE_PATH = "$env:USERPROFILE\music-assistant-nightly.jks"
 # Supply NIGHTLY_KEYSTORE_PASSWORD, NIGHTLY_KEY_ALIAS, NIGHTLY_KEY_PASSWORD
 # in this shell securely; do not commit them.
 $nightlyCode = [int][Math]::Floor(([DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - 1767225600) / 60)
-.\gradlew.bat :androidApp:assembleNightly :androidApp:testDebug testAndroidHostTest :androidApp:lintNightly "-PnightlyVersionCode=$nightlyCode"
+.\gradlew.bat :androidApp:assemblePlayNightly :androidApp:testPlayDebugUnitTest testAndroidHostTest :androidApp:lintPlayNightly "-PnightlyVersionCode=$nightlyCode"
 ```
 
 The local nightly variant defaults to version code 1 if no property is supplied;

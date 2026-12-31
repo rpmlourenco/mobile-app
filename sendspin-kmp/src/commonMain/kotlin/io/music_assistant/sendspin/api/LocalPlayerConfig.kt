@@ -7,7 +7,7 @@ import kotlinx.coroutines.channels.ReceiveChannel
  * `null` disables the player and is the only "stop".
  *
  * A change to [endpoint], [deviceName], [codecPreference], [bitDepth], [sampleRates], [bufferSeconds],
- * or [source] restarts the connection. The audio pipeline is untouched.
+ * [source], or [volume] restarts the connection. The audio pipeline is untouched.
  * [userDelayMs] and [softDriftCorrectionEnabled] apply live.
  */
 public data class LocalPlayerConfig(
@@ -24,13 +24,30 @@ public data class LocalPlayerConfig(
     val bufferSeconds: Int,
     /** Manual playback lag, added to every chunk's presentation time. */
     val userDelayMs: Int,
-    /** Offers the `source@v1` role next to the player role. Only [WireVersion.SPEC_1_0] has it. */
+    /** Offers the `source@v1` role next to the player role. Only a spec wire ([WireVersion.isSpec]) has it. */
     val source: SourceConfig? = null,
     /** The rates offered for FLAC and PCM. Opus and the PCM fallback are always 48 kHz. */
     val sampleRates: SampleRateRange = SampleRateRange.STANDARD,
+    /**
+     * Lets the server set the output level with the `volume` and `mute` player commands. Null
+     * accepts no player command. Keep the same instance while it does not change: it compares
+     * by identity, so a new instance restarts the connection.
+     */
+    val volume: VolumeControl? = null,
+    /**
+     * False leaves the player role out, so the connection offers only [source]. The server then
+     * never sends audio, and the sink stays closed. A change restarts the connection, and the change
+     * to false ends the playback. The source role is not available on [WireVersion.LEGACY_9], so
+     * false fails there with [FailureCause.IncompatibleProtocol].
+     */
+    val player: Boolean = true,
     /** Disable soft resampling when preserving PCM samples takes priority over group alignment. */
     val softDriftCorrectionEnabled: Boolean = true,
-)
+) {
+    init {
+        require(player || source != null) { "a connection needs the player or the source role" }
+    }
+}
 
 public sealed interface Endpoint {
     /** The app has established that its server cannot provide this player's protocol. */
@@ -45,13 +62,24 @@ public sealed interface Endpoint {
 
     /**
      * WebRTC data channel. Every connection attempt calls [openChannel]; the app
-     * renegotiates inside it when needed. A channel is single-use.
+     * renegotiates inside it when needed. A channel is single-use. The [ChannelRequest]
+     * says how the previous attempt of the connection ended.
      */
     public class WebRtc(
         public val wire: WireVersion,
-        public val openChannel: suspend () -> SendspinTransport,
+        public val openChannel: suspend (ChannelRequest) -> SendspinTransport,
     ) : Endpoint
 }
+
+/**
+ * What the player knows when it asks [Endpoint.WebRtc.openChannel] for a channel.
+ *
+ * [stalledAfterMillis] is set when the previous attempt of this connection reached the
+ * server and then stopped hearing it (the liveness watchdog ended it). It gives how long
+ * that attempt was active. It is null for the first attempt, for the first attempt after a
+ * restart for a new config, and after an attempt that ended in any other way.
+ */
+public data class ChannelRequest(val stalledAfterMillis: Long? = null)
 
 /**
  * Frames in and out over ONE connection. No reconnect, no epochs: when the

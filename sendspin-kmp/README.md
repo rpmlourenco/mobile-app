@@ -32,7 +32,10 @@ The module does not do this work:
 - **No control plane.** Play, pause, seek, and queue commands go over the control API of the
   server, in the application. The module sends `player@v1` and `source@v1` messages only.
 - **No WebRTC.** For a data-channel connection the application supplies
-  `Endpoint.WebRtc(openChannel)`, and the module calls it once per attempt.
+  `Endpoint.WebRtc(openChannel)`, and the module calls it once per attempt. The call gets a
+  `ChannelRequest`. Its `stalledAfterMillis` gives how long the previous attempt was active
+  when the server stopped answering, so the application can open the next channel on a new
+  peer. It is null after any other end and after a restart for a new config.
 - **No iOS audio.** `AudioSink` and `DecoderFactory` are ports. The module includes Android
   implementations of them, see [Android ports](#android-ports). An iOS application implements
   them itself.
@@ -82,7 +85,7 @@ token for each download, also for a public repository.
    project, add it to `dependencies`. Gradle selects the Android variant, an AAR.
 
    ```kotlin
-   implementation("io.github.music-assistant:sendspin-kmp:0.2.0")
+   implementation("io.github.music-assistant:sendspin-kmp:0.3.0")
    ```
 
 ### Android quick start
@@ -223,6 +226,9 @@ and ones that do not.
 | `bitDepth` | Yes | Restarts the connection. |
 | `sampleRates` | Yes | Restarts the connection. |
 | `bufferSeconds` | Yes | Restarts the connection, because the server reads `buffer_capacity` only from the hello. |
+| `source` | Yes | Restarts the connection. See [Source role](#source-role). |
+| `volume` | Yes | Restarts the connection. See [Volume control](#volume-control). |
+| `player` | Yes | Restarts the connection. `false` offers the source role only. See [Source role](#source-role). |
 | `userDelayMs` | No | Applies to the next scheduled chunk. |
 
 Clients should keep the same `Endpoint` instance while the endpoint did not change.
@@ -236,9 +242,12 @@ Clients should keep the same `Endpoint` instance while the endpoint did not chan
 | `DecoderFactory` | Creates one `AudioDecoder` for a codec. |
 | `SendspinKeyStore` | Byte-blob storage for identity and trust. Reads never throw. |
 | `SendspinTransport` | Frames over one WebRTC data channel. |
+| `VolumeControl` | Optional, in `LocalPlayerConfig.volume`. The output level that the server may set. |
 
 `SendspinDeps` also takes the application's `HttpClient`, an `online` flow, an `approvePairing`
-call, the audio dispatcher, the `DeviceInfo` for `client/hello`, and an optional clock.
+call, the audio dispatcher, the `DeviceInfo` for `client/hello`, and an optional clock. Its
+optional `applicationRoles` adds application-specific role ids (`_name@version`) to the
+`supported_roles` of `client/hello`. The library only advertises them.
 
 A decoder can be a **pass-through**: it returns `outputCodec != PCM`, and the sink decodes the
 bytes itself. iOS works this way. The scheduler then treats the bytes as opaque. It cannot trim,
@@ -258,6 +267,7 @@ fields of `SendspinDeps`.
 | `audioDispatcher` | `sendspinAudioDispatcher()` |
 | `clock` | `ElapsedRealtimeClock` |
 | `encoders` | `AndroidEncoderFactory()`: MediaCodec for FLAC. Optional, for the source role only. |
+| `LocalPlayerConfig.volume` | `AudioManagerVolumeControl(context)`: the media stream volume. Optional. |
 
 Give the same clock to `AudioTrackSink` and to `SendspinDeps.clock`. The application supplies
 `httpClient`, `approvePairing`, and `deviceInfo`. The module depends on `ktor-client-core` only,
@@ -322,13 +332,18 @@ its players. The module does not record audio. The application supplies the inpu
 
 Set `LocalPlayerConfig.source` to a `SourceConfig` to offer the role. Set it to `null` to remove
 the role. The roles go to the server in `client/hello`, so each change restarts the connection.
-The role is available on `WireVersion.SPEC_1_0` only.
+The role is available on the spec wires only (`WireVersion.isSpec`).
+
+Set `LocalPlayerConfig.player` to `false` to offer the source role without the player role, for a
+process that only sends audio. The server then sends no audio, and the player opens no sink. The
+change to `false` ends the playback with `PlaybackStopped(Disabled)`. A configuration without the
+two roles is not valid. The source role is not available on `WireVersion.LEGACY_9`, so the player
+goes to `Failed(IncompatibleProtocol)` there.
 
 | Type | Purpose |
 | --- | --- |
 | `AudioCapture` | The input. `frames()` is a cold flow of PCM blocks. The player collects it only while the server wants the stream. |
 | `CapturedAudio` | One PCM block and the time of its first sample, on `SendspinDeps.clock`. |
-| `SourceDialect` | The revision of the role that the server has. See below. |
 | `EncoderFactory` | Optional, in `SendspinDeps.encoders`. It gives the FLAC encoder. |
 | `SourceStatus` | `Off`, `Refused`, `Unpaired`, `Ready`, or `Streaming`, in `PlayerState.Connected.source`. |
 | `SourceSignal` | `Present` or `Absent`, the signal that the source last reported, in `PlayerState.Connected.sourceSignal`. |
@@ -342,15 +357,17 @@ activated the connection without the role. `Unpaired` means that the server acti
 unpaired session, which never gets the role: pair the device first. A pairing activation leaves
 the status at `Off`, because the session can still become paired.
 
-**Dialects.** The handshake does not give the revision of the role. `SourceDialect.SPEC` is the
-current specification: `client/hello` has no source object, and a `start` needs the `playback`
-activity. `SourceDialect.RC1` is specification 1.0.0-rc1, which aiosendspin 10.3 and older
-have: `client/hello` has the `source@v1_support` object, and a `start` needs no activity. An
-rc1 server does not activate the role for the `SPEC` dialect. So start with `SPEC`, and change
-to `RC1` if the status is `Refused`.
+**Revisions.** The revision of the role follows the `WireVersion` of the endpoint.
+`WireVersion.SPEC_1_0_RC2` has the current specification: `client/hello` has no source object,
+a `start` needs the `playback` activity, and an input that gives nothing declines the start.
+`WireVersion.SPEC_1_0` has specification 1.0.0-rc1, which aiosendspin 10.x has: `client/hello`
+has the `source@v1_support` object, and a `start` needs no activity. A server of one revision
+does not activate the role for the other shape, and a server of aiosendspin 11 or newer rejects
+the rc1 shape when it does not allow legacy clients. So the application must select the wire
+from the server version (see Music Assistant below).
 
-**Signal.** Under both dialects, the player senses the captured PCM before it encodes it, and
-reports it in the `signal` field of the source state (`RC1` also advertises `line_sense` in
+**Signal.** Under both revisions, the player senses the captured PCM before it encodes it, and
+reports it in the `signal` field of the source state (rc1 also advertises `line_sense` in
 `client/hello`). After 5 seconds of a stream in which every sample stays at or
 below 10 in 16-bit terms (about -70 dBFS, the top 16 bits of a 24 or 32-bit sample), the player
 sends `client/state` with the signal `absent`. The first block above that sends `present`. Each
@@ -369,6 +386,34 @@ time with the clock filter. If the link stalls, the player drops the audio that 
 drops the oldest chunk when it is full; FLAC chunks are longer, so for FLAC the age check alone
 bounds it. The chunk that was in transit when the link stalled still goes out late, because a
 sent frame cannot be called back.
+
+## Volume control
+
+By default the player accepts no player command, so the output level stays with the device and
+the application. Set `LocalPlayerConfig.volume` to a `VolumeControl` to let the server set it with
+the `volume` and `mute` commands. The commands go to the server in `client/hello` on the 9.x wire
+and in `client/state` on spec 1.0, so a change of the field restarts the connection.
+
+| Type | Purpose |
+| --- | --- |
+| `VolumeControl` | The output. `levels()` is a cold flow: the current level at once, then each change. `setVolume` and `setMuted` apply a command and must not block. |
+| `VolumeLevel` | `volume` (0 to 100, perceived loudness) and `muted`, which are independent. |
+
+The player collects `levels()` for the life of each connection. Each level goes to the server in
+`client/state`, at once on the 9.x wire and in the periodic report, and on spec 1.0 in the next
+state report (the first one waits for the clock, as always). So a change made on the device, for
+example with the hardware keys, reaches the server too. A command has no reply: the new level
+comes back through `levels()`. The player clamps a volume to 0 to 100, ignores a command with no
+value, and ignores every player command when `volume` is null.
+
+The spec keeps the mute through a volume change. `AudioManagerVolumeControl` (Android) does so:
+a volume set while the server has muted the media stream applies on the unmute. Android mutes the
+stream on its lowest step, and the public SDK cannot tell that from a real mute, so only a server
+mute reports `muted=true`. The lowest step, and a mute made on the device, report a volume of 0,
+and a later volume applies at once. A volume key that unmutes the stream ends the server mute.
+The media stream has fewer
+steps than 100, so it reports the requested volume while the stream stays on the step of the
+request, and the volume of the step after any other change.
 
 ## Connection lifecycle
 
@@ -443,7 +488,9 @@ way:
   in `Endpoint.WebSocket` is the Music Assistant access token. Over Remote Access, the
   application opens a data channel on its WebRTC peer connection.
 - **Device info.** The application reports the product name "Mobile Application", the
-  manufacturer "Music Assistant", and the application version.
+  manufacturer "Music Assistant", and the application version. It also advertises the
+  application role `_ma_builtin_client@v1`, by which the server recognizes it as one of Music
+  Assistant's own players.
 - **Pairing.** `approvePairing` sends the token in the `sendspin/pair_web_player` command over
   the API connection of the application.
 - **Encryption.** The encrypted protocol needs Music Assistant schema 45 or newer. For a server
@@ -451,10 +498,21 @@ way:
 - **Wire version.** `sendspinWireFor` in the application selects the `WireVersion` from the
   schema and the server version:
 
-| Music Assistant server | aiosendspin | `WireVersion` |
-| --- | --- | --- |
-| 2.10.6 and older | 9.x | `LEGACY_9` |
-| 2.10.7 and 2.11 | 10.x | `SPEC_1_0` |
+| Music Assistant server | aiosendspin | Sendspin spec | `WireVersion` |
+| --- | --- | --- | --- |
+| 2.10.6 and older | 9.x | pre-1.0 | `LEGACY_9` |
+| 2.10.7 to 2.10.13, 2.11.0b4 to b11 | 10.x | 1.0.0-rc1 | `SPEC_1_0` |
+| 2.10.14 and newer, 2.11.0b12 and newer | 11.x and newer | 1.0.0-rc2 | `SPEC_1_0_RC2` |
 
 An unknown server and a source build get `LEGACY_9`. The handshake does not give the server
-version, so the application reads it from the Music Assistant API.
+version, so the application reads it from the Music Assistant API. The two spec wires send the
+same messages. On `SPEC_1_0_RC2` the player also obeys the rc2 rules that an rc1 server breaks:
+it plays only while the connection declares the `playback` activity, and it closes the
+connection on a `group_id` that is not 43 base64url characters or on a `server/hello` outside
+its caps. It also obeys three receiver rules of spec 1.0.0-rc3, because an rc2 server already
+obeys them as a sender. It closes the connection on a `stream/start` format that is not in its
+`supported_formats`. Formats match on codec, channels and sample rate, and on bit depth for PCM
+and FLAC. It closes the connection on a FLAC `codec_header` that is not 42 bytes, or whose
+STREAMINFO does not agree with the format. For both stream cases, the player emits
+`PlayerEvent.Warning` with `WarningCode.StreamFormatRejected`. It closes with `unauthorized` on a `server/activate`
+role that is not in its `supported_roles`.

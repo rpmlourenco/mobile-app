@@ -72,7 +72,32 @@ It works on Android and iOS. The server needs no open port.
      because the server accepts one `sendspin` channel for each peer.
   3. On an older server, or if the new channel does not open, a renegotiation
      (`SessionEvent.ForceWebRTCReconnect`). This interrupts the MA session.
+  4. If the player never connected on a reopened channel, the next attempt renegotiates instead of
+     step 2. A peer can stay connected and still lose its throughput, and then each channel on it fails.
+     The app does this rebuild once. It does it again only after the player connects
+     (`onPlayerConnected`). So a server that never connects does not interrupt the MA session in a loop.
+     A settings change or a device audio share restarts the connection after the player connected, so
+     that restart reopens and does not interrupt the MA session.
+  5. If the link stalled after it was active for 60 s or more, the next attempt renegotiates instead of
+     step 2. The module says so in the `ChannelRequest` of the call (`stalledAfterMillis`). It sets the
+     value only after its liveness watchdog ended an active attempt, never after a restart for a new
+     config. A channel reopened on such a peer finds the same stuck path. A stall after less than 60 s
+     reopens, because a young peer can still settle its ICE. This rebuild uses the same limit as step 4.
+- The peer keeps its negotiated channel after a reopen. A close on a weak link can hang, so the app
+  remembers the spent negotiated channel and never uses it again.
 - See the Sendspin section of `.claude/architecture.md` for the player side.
+
+## Path statistics
+
+- `WebRTCDiagnostics` logs every peer, ICE connection and ICE gathering state under `Session.WebRTCLifecycle`.
+- A peer can stay connected while its path loses throughput, so the states do not show that fault.
+  `PeerConnectionWrapper.logStats` logs one line about the selected candidate pair (`summarizeStats`).
+- The line has the candidate types (`host`, `srflx`, `prflx`, `relay`), the transport, the RTT and the
+  estimated outgoing bitrate. Against the last line on the same pair, it adds the receive and send rates
+  and the STUN checks that got an answer (`stunAnswered`). `pairChanged` shows a new pair.
+- The line has no address, no port and no candidate id.
+- The app logs the line every 60 s while the peer is connected, when `openDataChannel` opens a channel
+  in-band (a Sendspin reopen), and at teardown.
 
 ## Rules
 

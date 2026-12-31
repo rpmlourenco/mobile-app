@@ -2,9 +2,7 @@ package io.music_assistant.client.ui.compose.settings
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -14,7 +12,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.wrapContentHeight
-import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CornerSize
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -22,14 +19,10 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material3.BasicAlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -50,28 +43,27 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.music_assistant.client.api.ConnectionInfo
 import io.music_assistant.client.api.Defaults
-import io.music_assistant.client.settings.ConnectionHistoryEntry
-import io.music_assistant.client.settings.ConnectionType
+import io.music_assistant.client.api.HomeAssistantAddressException
+import io.music_assistant.client.settings.ui.SettingsSection
+import io.music_assistant.client.settings.ui.SettingsSectionTitle
 import io.music_assistant.client.ui.compose.ScreenSemantics
-import io.music_assistant.client.ui.compose.common.toDisplayString
+import io.music_assistant.client.ui.compose.common.QrScanner
 import io.music_assistant.client.ui.compose.settings.sections.ConnectionSettingsSection
 import io.music_assistant.client.ui.compose.settings.sections.DiscoveredServersList
+import io.music_assistant.client.ui.compose.settings.sections.KnownServers
 import io.music_assistant.client.ui.compose.settings.sections.LogsSection
-import io.music_assistant.client.ui.compose.settings.sections.SettingsSection
-import io.music_assistant.client.ui.compose.settings.sections.SettingsSectionTitle
+import io.music_assistant.client.ui.utils.ExperimentalPill
+import io.music_assistant.client.ui.utils.toDisplayString
 import io.music_assistant.client.utils.LocalNetworkOnboardingResources
 import io.music_assistant.client.utils.SessionState
 import io.music_assistant.client.utils.isIpPort
@@ -80,14 +72,12 @@ import io.music_assistant.client.utils.isValidHost
 import io.music_assistant.client.webrtc.model.RemoteId
 import musicassistantclient.composeapp.generated.resources.Res
 import musicassistantclient.composeapp.generated.resources.app_name
-import musicassistantclient.composeapp.generated.resources.cd_connection_history
 import musicassistantclient.composeapp.generated.resources.cd_scan_qr_code
 import musicassistantclient.composeapp.generated.resources.common_cancel
-import musicassistantclient.composeapp.generated.resources.common_delete
 import musicassistantclient.composeapp.generated.resources.common_done
 import musicassistantclient.composeapp.generated.resources.mass
 import musicassistantclient.composeapp.generated.resources.settings_connect
-import musicassistantclient.composeapp.generated.resources.settings_connect_saved
+import musicassistantclient.composeapp.generated.resources.settings_connect_as
 import musicassistantclient.composeapp.generated.resources.settings_connect_webrtc
 import musicassistantclient.composeapp.generated.resources.settings_connected
 import musicassistantclient.composeapp.generated.resources.settings_connecting
@@ -97,17 +87,14 @@ import musicassistantclient.composeapp.generated.resources.settings_connection_d
 import musicassistantclient.composeapp.generated.resources.settings_connection_experimental
 import musicassistantclient.composeapp.generated.resources.settings_connection_method
 import musicassistantclient.composeapp.generated.resources.settings_connection_webrtc
+import musicassistantclient.composeapp.generated.resources.settings_error_home_assistant_address
 import musicassistantclient.composeapp.generated.resources.settings_exit_app
-import musicassistantclient.composeapp.generated.resources.settings_history_direct
-import musicassistantclient.composeapp.generated.resources.settings_history_webrtc
-import musicassistantclient.composeapp.generated.resources.settings_no_saved_connections
 import musicassistantclient.composeapp.generated.resources.settings_port
 import musicassistantclient.composeapp.generated.resources.settings_port_home_assistant_hint
 import musicassistantclient.composeapp.generated.resources.settings_port_invalid
 import musicassistantclient.composeapp.generated.resources.settings_remote_id
 import musicassistantclient.composeapp.generated.resources.settings_remote_id_hint
 import musicassistantclient.composeapp.generated.resources.settings_remote_id_invalid
-import musicassistantclient.composeapp.generated.resources.settings_saved_connections
 import musicassistantclient.composeapp.generated.resources.settings_scan_qr
 import musicassistantclient.composeapp.generated.resources.settings_server_base_path
 import musicassistantclient.composeapp.generated.resources.settings_server_base_path_hint
@@ -119,10 +106,8 @@ import musicassistantclient.composeapp.generated.resources.settings_webrtc_discl
 import musicassistantclient.composeapp.generated.resources.settings_webrtc_info
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
+import org.koin.compose.currentKoinScope
 import org.koin.compose.viewmodel.koinViewModel
-import org.publicvalue.multiplatform.qrcode.CameraPosition
-import org.publicvalue.multiplatform.qrcode.CodeType
-import org.publicvalue.multiplatform.qrcode.ScannerWithPermissions
 
 @Composable
 fun ConnectScreen(onExitApp: () -> Unit) {
@@ -231,6 +216,7 @@ fun ConnectScreen(onExitApp: () -> Unit) {
                         ),
                         onGotIt = viewModel::dismissLocalNetworkOnboarding,
                     )
+                    KnownServers(viewModel, sessionState)
                     ConnectionMethodTabs(
                         viewModel = viewModel,
                         ipAddress = ipAddress,
@@ -266,7 +252,6 @@ fun ConnectScreen(onExitApp: () -> Unit) {
                                 basePath.isValidBasePath() &&
                                 !connectAttemptInFlight,
                         sessionState = sessionState,
-                        connectionHistory = connectionHistory,
                         localNetworkBlocked = localNetworkBlocked,
                         probeGranted = probeGranted,
                     )
@@ -336,27 +321,24 @@ private fun ConnectionMethodTabs(
     onDirectConnect: () -> Unit,
     directConnectEnabled: Boolean,
     sessionState: SessionState,
-    connectionHistory: List<ConnectionHistoryEntry>,
     localNetworkBlocked: Boolean,
     probeGranted: Boolean?,
 ) {
     val preferredMethod by viewModel.preferredConnectionMethod.collectAsStateWithLifecycle()
     val selectedTab = if (preferredMethod == "webrtc") 1 else 0
     val webrtcRemoteId by viewModel.webrtcRemoteId.collectAsStateWithLifecycle()
-    var showHistoryDialog by remember { mutableStateOf(false) }
     val clientCertificateAlias by viewModel.clientCertificateAlias.collectAsStateWithLifecycle()
 
-    val directHasToken = port.toIntOrNull()
+    val directSavedUser = port.toIntOrNull()
         ?.let {
-            viewModel.hasCredentialsForDirect(
+            viewModel.savedUserForDirect(
                 ipAddress.ifBlank { Defaults.URI },
                 it,
                 isTls,
                 basePath,
             )
-        } ?: false
-    val webrtcHasToken = webrtcRemoteId.isNotBlank() &&
-            viewModel.hasCredentialsForWebRTC(webrtcRemoteId)
+        }
+    val webrtcSavedUser = webrtcRemoteId.takeIf { it.isNotBlank() }?.let(viewModel::savedUserForWebRTC)
 
     SettingsSection {
         SettingsSectionTitle(stringResource(Res.string.settings_connection_method))
@@ -383,7 +365,7 @@ private fun ConnectionMethodTabs(
                         maxItemsInEachRow = 1,
                     ) {
                         Text(stringResource(Res.string.settings_connection_webrtc))
-                        ExperimentalPill()
+                        ExperimentalPill(stringResource(Res.string.settings_connection_experimental))
                     }
                 },
             )
@@ -406,7 +388,7 @@ private fun ConnectionMethodTabs(
                     ipAddress = ipAddress,
                     port = port,
                     isTls = isTls,
-                    hasToken = directHasToken,
+                    savedUser = directSavedUser,
                     onIpAddressChange = onIpAddressChange,
                     onPortChange = onPortChange,
                     onTlsChange = onTlsChange,
@@ -414,7 +396,6 @@ private fun ConnectionMethodTabs(
                     onBasePathChange = onBasePathChange,
                     onConnect = onDirectConnect,
                     enabled = directConnectEnabled,
-                    onShowHistory = { showHistoryDialog = true },
                     clientCertificateAlias = clientCertificateAlias,
                     onClientCertificateAliasChange = viewModel::setClientCertificateAlias,
                 )
@@ -427,8 +408,7 @@ private fun ConnectionMethodTabs(
                     onRemoteIdChange = { viewModel.setWebrtcRemoteId(it.uppercase()) },
                     onConnect = { viewModel.attemptWebRTCConnection(webrtcRemoteId) },
                     sessionState = sessionState,
-                    hasToken = webrtcHasToken,
-                    onShowHistory = { showHistoryDialog = true },
+                    savedUser = webrtcSavedUser,
                 )
             }
         }
@@ -438,7 +418,10 @@ private fun ConnectionMethodTabs(
             error = error,
             probeGranted = probeGranted,
             locallyBlocked = localNetworkBlocked,
-        )?.toDisplayString() ?: error?.message?.toDisplayString()
+        )?.toDisplayString()
+            ?: (error as? HomeAssistantAddressException)
+                ?.let { Res.string.settings_error_home_assistant_address.toDisplayString() }
+            ?: error?.message?.toDisplayString()
 
         if (errorMessage != null) {
             Text(
@@ -448,53 +431,6 @@ private fun ConnectionMethodTabs(
             )
         }
     }
-
-    if (showHistoryDialog) {
-        ConnectionHistoryDialog(
-            history = connectionHistory,
-            onFill = { entry ->
-                when (entry.type) {
-                    ConnectionType.DIRECT -> {
-                        entry.connectionInfo?.let {
-                            onIpAddressChange(it.host)
-                            onPortChange(it.port.toString())
-                            onTlsChange(it.isTls)
-                            onBasePathChange(it.basePath)
-                        }
-                        viewModel.setPreferredConnectionMethod("direct")
-                    }
-
-                    ConnectionType.WEBRTC -> {
-                        entry.remoteId?.let { viewModel.setWebrtcRemoteId(it) }
-                        viewModel.setPreferredConnectionMethod("webrtc")
-                    }
-                }
-                showHistoryDialog = false
-            },
-            onDelete = viewModel::removeFromHistory,
-            onDismiss = { showHistoryDialog = false },
-        )
-    }
-}
-
-@Composable
-private fun ExperimentalPill() {
-    Box(
-        modifier = Modifier
-            .clip(RoundedCornerShape(6.dp))
-            .background(MaterialTheme.colorScheme.primary)
-            .wrapContentWidth(unbounded = true)
-            .padding(horizontal = 6.dp, vertical = 1.dp),
-    ) {
-        Text(
-            text = stringResource(Res.string.settings_connection_experimental),
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onPrimary,
-            maxLines = 1,
-            softWrap = false,
-        )
-    }
 }
 
 @Composable
@@ -502,7 +438,7 @@ private fun DirectConnectionContent(
     ipAddress: String,
     port: String,
     isTls: Boolean,
-    hasToken: Boolean,
+    savedUser: String?,
     onIpAddressChange: (String) -> Unit,
     onPortChange: (String) -> Unit,
     onTlsChange: (Boolean) -> Unit,
@@ -510,7 +446,6 @@ private fun DirectConnectionContent(
     onBasePathChange: (String) -> Unit,
     onConnect: () -> Unit,
     enabled: Boolean,
-    onShowHistory: () -> Unit,
     clientCertificateAlias: String?,
     onClientCertificateAliasChange: (String?) -> Unit,
 ) {
@@ -641,32 +576,15 @@ private fun DirectConnectionContent(
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
 
-    // Connect button + history icon
-    Row(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
+    Button(
+        modifier = Modifier.fillMaxWidth(),
+        onClick = onConnect,
+        enabled = enabled,
     ) {
-        Button(
-            modifier = Modifier.weight(1f),
-            onClick = onConnect,
-            enabled = enabled,
-        ) {
-            Text(
-                if (hasToken) {
-                    stringResource(
-                        Res.string.settings_connect_saved,
-                    )
-                } else {
-                    stringResource(Res.string.settings_connect)
-                },
-            )
-        }
-        IconButton(onClick = onShowHistory) {
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.List,
-                contentDescription = stringResource(Res.string.cd_connection_history),
-            )
-        }
+        Text(
+            savedUser?.let { stringResource(Res.string.settings_connect_as, it) }
+                ?: stringResource(Res.string.settings_connect),
+        )
     }
 }
 
@@ -676,13 +594,14 @@ private fun WebRTCConnectionContent(
     onRemoteIdChange: (String) -> Unit,
     onConnect: () -> Unit,
     sessionState: SessionState,
-    hasToken: Boolean,
-    onShowHistory: () -> Unit,
+    savedUser: String?,
 ) {
     val isInvalidRemoteId = remoteId.isNotBlank() && !RemoteId.isValid(remoteId)
     val isConnected = sessionState is SessionState.Connected.WebRTC
     val isConnecting = sessionState is SessionState.Connecting
     var showQrDialog by remember { mutableStateOf(false) }
+    val koinScope = currentKoinScope()
+    val qrScanner = remember(koinScope) { koinScope.getOrNull<QrScanner>() }
     val focusManager = LocalFocusManager.current
 
     Text(
@@ -735,12 +654,14 @@ private fun WebRTCConnectionContent(
             isError = isInvalidRemoteId,
         )
 
-        IconButton(onClick = { showQrDialog = true }) {
-            Icon(
-                imageVector = Icons.Default.QrCodeScanner,
-                contentDescription = stringResource(Res.string.cd_scan_qr_code),
-                tint = MaterialTheme.colorScheme.primary,
-            )
+        qrScanner?.let {
+            IconButton(onClick = { showQrDialog = true }) {
+                Icon(
+                    imageVector = Icons.Default.QrCodeScanner,
+                    contentDescription = stringResource(Res.string.cd_scan_qr_code),
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+            }
         }
     }
 
@@ -762,35 +683,24 @@ private fun WebRTCConnectionContent(
         modifier = Modifier.padding(bottom = 12.dp),
     )
 
-    // Connect button + history icon
-    Row(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
+    Button(
+        modifier = Modifier.fillMaxWidth(),
+        onClick = onConnect,
+        enabled = remoteId.isNotBlank() && !isInvalidRemoteId && !isConnected && !isConnecting,
     ) {
-        Button(
-            modifier = Modifier.weight(1f),
-            onClick = onConnect,
-            enabled = remoteId.isNotBlank() && !isInvalidRemoteId && !isConnected && !isConnecting,
-        ) {
-            Text(
-                when {
-                    isConnected -> stringResource(Res.string.settings_connected)
-                    isConnecting -> stringResource(Res.string.settings_connecting)
-                    hasToken -> stringResource(Res.string.settings_connect_saved)
-                    else -> stringResource(Res.string.settings_connect_webrtc)
-                },
-            )
-        }
-        IconButton(onClick = onShowHistory) {
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.List,
-                contentDescription = stringResource(Res.string.cd_connection_history),
-            )
-        }
+        Text(
+            when {
+                isConnected -> stringResource(Res.string.settings_connected)
+                isConnecting -> stringResource(Res.string.settings_connecting)
+                savedUser != null -> stringResource(Res.string.settings_connect_as, savedUser)
+                else -> stringResource(Res.string.settings_connect_webrtc)
+            },
+        )
     }
 
-    if (showQrDialog) {
+    qrScanner?.takeIf { showQrDialog }?.let { scanner ->
         QrScanDialog(
+            scanner = scanner,
             onDismiss = { showQrDialog = false },
             onScanned = { scannedText ->
                 onRemoteIdChange(
@@ -808,6 +718,7 @@ private fun WebRTCConnectionContent(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun QrScanDialog(
+    scanner: QrScanner,
     onDismiss: () -> Unit,
     onScanned: (String) -> Unit,
 ) {
@@ -827,15 +738,9 @@ private fun QrScanDialog(
                     style = MaterialTheme.typography.bodyLarge,
                     text = stringResource(Res.string.settings_scan_qr),
                 )
-                ScannerWithPermissions(
+                scanner.Preview(
                     modifier = Modifier.heightIn(120.dp, 360.dp),
-                    onScanned = { text ->
-                        onScanned(text)
-                        true // return true to disable the scanner
-                    },
-                    types = listOf(CodeType.QR),
-                    cameraPosition = CameraPosition.BACK,
-                    enableTorch = false,
+                    onScanned = onScanned,
                 )
                 OutlinedButton(
                     modifier = Modifier.align(Alignment.End),
@@ -876,98 +781,6 @@ private fun ConnectingSection(
                 onClick = onCancel,
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Text(stringResource(Res.string.common_cancel))
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun ConnectionHistoryDialog(
-    history: List<ConnectionHistoryEntry>,
-    onFill: (ConnectionHistoryEntry) -> Unit,
-    onDelete: (ConnectionHistoryEntry) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    BasicAlertDialog(onDismissRequest = onDismiss) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .wrapContentHeight()
-                .background(MaterialTheme.colorScheme.surfaceContainer, RoundedCornerShape(12.dp))
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text(
-                stringResource(Res.string.settings_saved_connections),
-                style = MaterialTheme.typography.titleMedium,
-            )
-            if (history.isEmpty()) {
-                Text(
-                    stringResource(Res.string.settings_no_saved_connections),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            } else {
-                history.forEach { entry ->
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                        ),
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clickable { onFill(entry) }
-                                    .padding(start = 12.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
-                            ) {
-                                Text(
-                                    text = entry.serverName ?: entry.displayAddress,
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                // Only when a name took the primary line, or this repeats it.
-                                entry.serverName?.let {
-                                    Text(
-                                        text = entry.displayAddress,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                                val typeLabel = when (entry.type) {
-                                    ConnectionType.DIRECT -> stringResource(Res.string.settings_history_direct)
-                                    ConnectionType.WEBRTC -> stringResource(Res.string.settings_history_webrtc)
-                                }
-                                Text(
-                                    text = entry.shortServerId
-                                        ?.let { "$typeLabel \u00B7 $it" } ?: typeLabel,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            IconButton(onClick = { onDelete(entry) }) {
-                                Icon(
-                                    imageVector = Icons.Default.Delete,
-                                    contentDescription = stringResource(Res.string.common_delete),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-            OutlinedButton(modifier = Modifier.align(Alignment.End), onClick = onDismiss) {
                 Text(stringResource(Res.string.common_cancel))
             }
         }

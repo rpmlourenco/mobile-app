@@ -1,22 +1,29 @@
 package io.music_assistant.sendspin.player
 
+import io.music_assistant.sendspin.api.AudioPhase
 import io.music_assistant.sendspin.api.EncoderFactory
+import io.music_assistant.sendspin.api.FailureCause
+import io.music_assistant.sendspin.api.FormatRejection
 import io.music_assistant.sendspin.api.PlayerEvent
 import io.music_assistant.sendspin.api.PlayerState
 import io.music_assistant.sendspin.api.SourceConfig
-import io.music_assistant.sendspin.api.SourceDialect
 import io.music_assistant.sendspin.api.SourceSignal
 import io.music_assistant.sendspin.api.SourceStatus
+import io.music_assistant.sendspin.api.StopCause
+import io.music_assistant.sendspin.api.VolumeLevel
+import io.music_assistant.sendspin.api.WarningCode
 import io.music_assistant.sendspin.api.WireVersion
 import io.music_assistant.sendspin.fakes.FakeCapture
 import io.music_assistant.sendspin.fakes.FakeEncoderFactory
 import io.music_assistant.sendspin.fakes.FakeNoiseServer
+import io.music_assistant.sendspin.fakes.FakeVolumeControl
 import io.music_assistant.sendspin.wire.SendspinJson
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.yield
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -26,6 +33,7 @@ import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
@@ -52,6 +60,42 @@ internal class LegacySendspinPlayerTest : SendspinPlayerScenarios(WireVersion.LE
     }
 
     @Test
+    fun noVolumeControlOffersNoCommandsAndReportsNoLevel() = playerTest { h ->
+        val server = h.connectServer()
+        h.awaitConnected()
+        assertEquals(0, server.helloPayload().playerSupport().getValue("supported_commands").jsonArray.size)
+        val player = server.clientStates.single().player()
+        assertFalse(player.containsKey("volume"))
+        assertFalse(player.containsKey("muted"))
+    }
+
+    @Test
+    fun aVolumeControlIsOfferedInTheHelloAndItsLevelIsInEveryState() = volumeTest { h, control ->
+        val server = h.connectServer()
+        h.awaitConnected()
+        assertEquals(listOf("volume", "mute"), server.helloPayload().playerSupport().commands())
+        val first = server.clientStates.single().player()
+        assertEquals("synchronized", first.getValue("state").jsonPrimitive.content)
+        assertEquals(VolumeLevel(40, muted = false), first.level())
+
+        server.playerCommand("volume", volume = 55)
+        runCurrent()
+        assertEquals(listOf(55), control.volumeCommands)
+        assertEquals(VolumeLevel(55, muted = false), server.clientStates.last().player().level())
+
+        server.playerCommand("mute", mute = true)
+        runCurrent()
+        assertEquals(listOf(true), control.muteCommands)
+        assertEquals(VolumeLevel(55, muted = true), server.clientStates.last().player().level())
+
+        // A change on the device, for example the hardware keys.
+        control.level.value = VolumeLevel(30, muted = false)
+        runCurrent()
+        assertEquals(VolumeLevel(30, muted = false), server.clientStates.last().player().level())
+        assertEquals(4, server.clientStates.size, "one state for each level, no periodic resend while idle")
+    }
+
+    @Test
     fun theSourceRoleIsNotOfferedOnThe9xWire() = playerTest(source = SourceConfig(FakeCapture())) { h ->
         val server = h.connectServer()
         assertEquals(SourceStatus.Off, h.awaitConnected().source)
@@ -67,10 +111,9 @@ internal class SpecSendspinPlayerTest : SendspinPlayerScenarios(WireVersion.SPEC
         val server = h.connectServer()
         h.awaitConnected()
         h.nextEvent()
-        assertTrue(server.clientStates.isEmpty(), "one burst is not convergence")
-        advanceTimeBy(1_000) // the second burst, 2 s after the first
         runCurrent()
 
+        // The first burst is enough: the spec needs a filter count of at least 1.
         val first = server.clientStates.single()
         assertEquals("true", first.getValue("available").jsonPrimitive.content)
         val player = first.player()
@@ -103,6 +146,83 @@ internal class SpecSendspinPlayerTest : SendspinPlayerScenarios(WireVersion.SPEC
     }
 
     @Test
+    fun aVolumeControlIsOfferedInTheStateWithItsLevel() = volumeTest { h, control ->
+        val server = h.connectServer()
+        h.awaitConnected()
+        val support = server.helloPayload().playerSupport()
+        assertFalse(support.containsKey("supported_commands"), "spec: commands are in the state")
+        advanceTimeBy(1_000)
+        runCurrent()
+        val first = server.clientStates.single().player()
+        assertEquals(listOf("volume", "mute"), first.commands())
+        assertEquals(VolumeLevel(40, muted = false), first.level())
+
+        server.playerCommand("volume", volume = 55)
+        runCurrent()
+        assertEquals(listOf(55), control.volumeCommands)
+        val afterVolume = server.clientStates.last().player()
+        assertEquals(VolumeLevel(55, muted = false), afterVolume.level())
+        assertEquals(listOf("volume", "mute"), afterVolume.commands(), "every state carries the full player object")
+
+        server.playerCommand("mute", mute = true)
+        runCurrent()
+        assertEquals(VolumeLevel(55, muted = true), server.clientStates.last().player().level())
+
+        control.level.value = VolumeLevel(30, muted = true)
+        runCurrent()
+        assertEquals(VolumeLevel(30, muted = true), server.clientStates.last().player().level())
+        assertEquals(4, server.clientStates.size)
+    }
+
+    @Test
+    fun aVolumeOutsideTheSpecRangeIsClampedAndAnUnknownCommandIsIgnored() = volumeTest { h, control ->
+        val server = h.connectServer()
+        h.awaitConnected()
+        advanceTimeBy(1_000)
+        runCurrent()
+        server.playerCommand("volume", volume = 150)
+        server.playerCommand("set_output_delay")
+        server.playerCommand("mute")
+        runCurrent()
+        assertEquals(listOf(100), control.volumeCommands)
+        assertTrue(control.muteCommands.isEmpty(), "a mute without its state changes nothing")
+    }
+
+    @Test
+    fun aPlayerCommandIsIgnoredWithoutAVolumeControl() = playerTest { h ->
+        val server = h.connectServer()
+        h.awaitConnected()
+        advanceTimeBy(1_000)
+        runCurrent()
+        server.playerCommand("volume", volume = 10)
+        runCurrent()
+        assertIs<PlayerState.Connected>(h.player.state.value)
+        assertEquals(1, server.clientStates.size)
+    }
+
+    @Test
+    fun addingAVolumeControlRestartsTheConnectionAndDisablingStopsItsCollection() {
+        val control = FakeVolumeControl()
+        playerTest { h ->
+            h.connectServer()
+            h.awaitConnected()
+            h.config.value = h.config.value?.copy(volume = control)
+            runCurrent()
+            val server = h.connectServer()
+            h.awaitConnected()
+            advanceTimeBy(1_000)
+            runCurrent()
+            assertEquals(2, h.handedOut.size)
+            assertEquals(listOf("volume", "mute"), server.clientStates.single().player().commands())
+            assertEquals(1, control.collectors)
+
+            h.config.value = null
+            runCurrent()
+            assertEquals(0, control.collectors)
+        }
+    }
+
+    @Test
     fun noStateBeforeTheClockIsSynced() = playerTest { h ->
         val server = h.connectServer(silent = true)
         h.awaitConnected()
@@ -111,15 +231,91 @@ internal class SpecSendspinPlayerTest : SendspinPlayerScenarios(WireVersion.SPEC
         assertTrue(server.clientStates.isEmpty())
     }
 
+    @Test
+    fun theRc2WireIgnoresAPlayerStreamUntilTheConnectionDeclaresPlayback() =
+        playerTest(wire = WireVersion.SPEC_1_0_RC2) { h ->
+            val server = h.connectServer(activities = "[]")
+            h.awaitConnected()
+            server.startStream()
+            server.sendAudio(4, currentTime * 1_000, h.pcm(10))
+            runCurrent()
+            assertTrue(h.sink.handles.isEmpty(), "spec 1.0.0-rc2: no player stream without the playback activity")
+
+            server.activate()
+            server.startStream()
+            server.sendAudio(4, currentTime * 1_000, h.pcm(10))
+            runCurrent()
+            assertEquals(1, h.sink.handles.size)
+        }
+
+    @Test
+    fun theRc1WireTakesAPlayerStreamWithoutThePlaybackActivity() = playerTest(wire = WireVersion.SPEC_1_0) { h ->
+        val server = h.connectServer(activities = "[]")
+        h.awaitConnected()
+        server.startStream()
+        server.sendAudio(4, currentTime * 1_000, h.pcm(10))
+        runCurrent()
+        assertEquals(1, h.sink.handles.size, "aiosendspin 10.x streams without declaring playback")
+    }
+
+    @Test
+    fun applicationRolesAreOfferedAfterTheLibraryRoles() = playerTest(
+        wire = WireVersion.SPEC_1_0_RC2,
+        source = SourceConfig(FakeCapture()),
+        applicationRoles = listOf("_example_display@v1"),
+    ) { h ->
+        val server = h.connectServer()
+        h.awaitConnected()
+        val hello = server.helloPayload()
+        assertEquals(listOf("player@v1", "source@v1", "_example_display@v1"), hello.roles())
+        assertFalse(hello.containsKey("_example_display@v1_support"))
+    }
+
+    @Test
+    fun anApplicationRoleWithoutUnderscoreOrVersionIsRefused() {
+        listOf("display@v1", "_display", "_display@", "_display@v1@v2").forEach { id ->
+            assertFailsWith<IllegalArgumentException>(id) { playerTest(applicationRoles = listOf(id)) {} }
+        }
+    }
+
+    @Test
+    fun theRc2WireClosesOnAnUnlistedStreamFormatAndWarns() = playerTest(wire = WireVersion.SPEC_1_0_RC2) { h ->
+        val server = h.connectServer()
+        h.awaitConnected()
+        server.startStream(sampleRate = 32_000)
+        runCurrent()
+        val warning = awaitWarning(h)
+        assertEquals(
+            WarningCode.StreamFormatRejected("flac", 32_000, 2, 16, FormatRejection.NotListed),
+            warning.code,
+        )
+        h.awaitReconnecting()
+        assertTrue(h.sink.handles.isEmpty())
+    }
+
+    @Test
+    fun theRc1WireTakesAnUnlistedStreamFormat() = playerTest(wire = WireVersion.SPEC_1_0) { h ->
+        val server = h.connectServer()
+        h.awaitConnected()
+        server.startStream(sampleRate = 32_000)
+        runCurrent()
+        assertIs<PlayerState.Connected>(h.player.state.value)
+    }
+
+    private suspend fun awaitWarning(h: Harness): PlayerEvent.Warning {
+        while (true) (h.nextEvent() as? PlayerEvent.Warning)?.let { return it }
+    }
+
     // --- source@v1 ---
 
+    /** The source role has the rc2 shape on [WireVersion.SPEC_1_0_RC2] and the rc1 shape on [WireVersion.SPEC_1_0]. */
     private fun sourceTest(
-        dialect: SourceDialect = SourceDialect.SPEC,
+        wire: WireVersion = WireVersion.SPEC_1_0_RC2,
         encoders: EncoderFactory? = null,
         block: suspend TestScope.(Harness, FakeCapture) -> Unit,
     ) {
         val capture = FakeCapture()
-        playerTest(sharedPsk = SHARED_PSK, source = SourceConfig(capture, dialect), encoders = encoders) { h ->
+        playerTest(wire = wire, sharedPsk = SHARED_PSK, source = SourceConfig(capture), encoders = encoders) { h ->
             block(h, capture)
         }
     }
@@ -145,11 +341,12 @@ internal class SpecSendspinPlayerTest : SendspinPlayerScenarios(WireVersion.SPEC
 
     @Test
     fun theSourceIsNotReadyBeforeTheStateReport() = sourceTest { h, _ ->
-        val server = h.connectServer(psk = SHARED_PSK, activeRoles = """["player@v1","source@v1"]""")
+        val server = h.connectServer(psk = SHARED_PSK, activeRoles = """["player@v1","source@v1"]""", silent = true)
         assertEquals(SourceStatus.Off, h.awaitConnected().source, "the server lists no source before client/state")
         assertTrue(server.clientStates.isEmpty())
 
-        advanceTimeBy(1_000)
+        server.silent = false
+        advanceTimeBy(2_500) // the next burst syncs the clock, and the state follows
         runCurrent()
         assertEquals(1, server.clientStates.size)
         assertEquals(SourceStatus.Ready, h.sourceStatus())
@@ -172,12 +369,83 @@ internal class SpecSendspinPlayerTest : SendspinPlayerScenarios(WireVersion.SPEC
     }
 
     @Test
-    fun aDialectChangeRestartsTheConnectionWithTheRc1SupportObject() = sourceTest { h, _ ->
-        connectSource(h)
-        h.config.value = h.config.value?.let { it.copy(source = it.source?.copy(dialect = SourceDialect.RC1)) }
+    fun aSourceOnlyConnectionOffersNoPlayerAndStreams() = sourceTest { h, capture ->
+        h.nextTransport() // The change below abandons this connection.
+        h.config.value = h.config.value!!.copy(player = false)
         runCurrent()
+        val server = h.connectServer(
+            psk = SHARED_PSK,
+            activities = """["playback"]""",
+            activeRoles = """["source@v1"]""",
+        )
+        advanceTimeBy(1_000)
+        runCurrent()
+        val hello = server.helloPayload()
+        assertEquals(listOf("source@v1"), hello.roles())
+        assertFalse(hello.containsKey("player@v1_support"))
+        assertFalse(server.clientStates.single().containsKey("player"))
+        assertEquals(SourceStatus.Ready, h.sourceStatus())
+
+        server.sourceCommand("start")
+        runCurrent()
+        val pcm = capture.capture(currentTime * 1_000)
+        runCurrent()
+        assertContentEquals(pcm, server.sourceChunks.single().second)
+    }
+
+    @Test
+    fun aSourceOnlyConnectionFailsOnTheWireWithoutTheSourceRole() = sourceTest(WireVersion.LEGACY_9) { h, _ ->
+        h.nextTransport() // The change below abandons this connection.
+        h.config.value = h.config.value!!.copy(player = false)
+        advanceTimeBy(60_000)
+        runCurrent()
+        assertEquals(PlayerState.Failed(FailureCause.IncompatibleProtocol), h.player.state.value)
+        assertEquals(1, h.handedOut.size, "no connection without a role")
+
+        h.config.value = h.config.value!!.copy(player = true)
+        h.connectServer()
+        h.awaitConnected()
+    }
+
+    @Test
+    fun theLossOfThePlayerRoleEndsThePlayback() = sourceTest { h, _ ->
         val server = connectSource(h)
-        assertEquals(2, h.handedOut.size)
+        server.startStream()
+        val now = currentTime * 1_000
+        server.sendAudio(4, now, h.pcm(10))
+        server.sendAudio(4, now + 3_000_000, h.pcm(10)) // Still in the buffer at the change below.
+        runCurrent()
+        while (h.nextEvent() !is PlayerEvent.PlaybackStarted) Unit
+        val writes = h.sink.handles.single().writes.size
+
+        h.config.value = h.config.value!!.copy(player = false)
+        runCurrent()
+        assertEquals(PlayerEvent.PlaybackStopped(StopCause.Disabled), h.nextEvent())
+        h.connectServer(psk = SHARED_PSK, activeRoles = """["source@v1"]""")
+        advanceTimeBy(5_000)
+        runCurrent()
+        assertEquals(AudioPhase.Idle, h.awaitConnected().audio.phase)
+        assertEquals(writes, h.sink.handles.single().writes.size, "the buffered audio does not play")
+    }
+
+    @Test
+    fun aConnectionReportsThePlayerThatItsHelloOffered() {
+        // Each count of yields stops the state report of the old connection at another step.
+        repeat(6) { yields ->
+            sourceTest { h, _ ->
+                val server = connectSource(h)
+                h.config.value = h.config.value!!.copy(userDelayMs = 500)
+                repeat(yields) { yield() }
+                h.config.value = h.config.value!!.copy(player = false)
+                runCurrent()
+                assertTrue(server.clientStates.all { "player" in it }, "after $yields yields")
+            }
+        }
+    }
+
+    @Test
+    fun theRc1WireOffersTheSourceWithItsSupportObject() = sourceTest(WireVersion.SPEC_1_0) { h, _ ->
+        val server = connectSource(h)
         val support = server.helloPayload().getValue("source@v1_support").jsonObject
         assertEquals("true", support.getValue("features").jsonObject.getValue("line_sense").jsonPrimitive.content)
     }
@@ -236,7 +504,7 @@ internal class SpecSendspinPlayerTest : SendspinPlayerScenarios(WireVersion.SPEC
 
     @Test
     fun rc1ReportsAbsentAfterFiveSecondsOfSilenceAndPresentWhenAudioReturns() = sourceTest(
-        SourceDialect.RC1,
+        WireVersion.SPEC_1_0,
     ) { h, capture ->
         val server = connectSource(h)
         server.sourceCommand("start")
@@ -257,7 +525,7 @@ internal class SpecSendspinPlayerTest : SendspinPlayerScenarios(WireVersion.SPEC
     }
 
     @Test
-    fun rc1KeepsAbsentAfterTheStopAndStartsANewStreamPresent() = sourceTest(SourceDialect.RC1) { h, capture ->
+    fun rc1KeepsAbsentAfterTheStopAndStartsANewStreamPresent() = sourceTest(WireVersion.SPEC_1_0) { h, capture ->
         val server = connectSource(h)
         server.sourceCommand("start")
         runCurrent()
@@ -281,7 +549,7 @@ internal class SpecSendspinPlayerTest : SendspinPlayerScenarios(WireVersion.SPEC
     }
 
     @Test
-    fun shortGapsInTheAudioDoNotReportAbsent() = sourceTest(SourceDialect.RC1) { h, capture ->
+    fun shortGapsInTheAudioDoNotReportAbsent() = sourceTest(WireVersion.SPEC_1_0) { h, capture ->
         val server = connectSource(h)
         server.sourceCommand("start")
         runCurrent()
@@ -326,7 +594,7 @@ internal class SpecSendspinPlayerTest : SendspinPlayerScenarios(WireVersion.SPEC
     }
 
     @Test
-    fun rc1ObeysAStartWithoutThePlaybackActivity() = sourceTest(SourceDialect.RC1) { h, capture ->
+    fun rc1ObeysAStartWithoutThePlaybackActivity() = sourceTest(WireVersion.SPEC_1_0) { h, capture ->
         val server = connectSource(h, activities = "[]")
         server.sourceCommand("start")
         runCurrent()
@@ -387,7 +655,7 @@ internal class SpecSendspinPlayerTest : SendspinPlayerScenarios(WireVersion.SPEC
     }
 
     @Test
-    fun rc1HasNoDecline() = sourceTest(SourceDialect.RC1) { h, capture ->
+    fun rc1HasNoDecline() = sourceTest(WireVersion.SPEC_1_0) { h, capture ->
         val server = connectSource(h)
         capture.end()
         server.sourceCommand("start")
@@ -554,6 +822,16 @@ internal class SpecSendspinPlayerTest : SendspinPlayerScenarios(WireVersion.SPEC
 }
 
 private fun JsonObject.player(): JsonObject = getValue("player").jsonObject
+
+private fun JsonObject.playerSupport(): JsonObject = getValue("player@v1_support").jsonObject
+
+private fun JsonObject.commands(): List<String> =
+    getValue("supported_commands").jsonArray.map { it.jsonPrimitive.content }
+
+private fun JsonObject.level() = VolumeLevel(
+    volume = getValue("volume").jsonPrimitive.content.toInt(),
+    muted = getValue("muted").jsonPrimitive.content.toBooleanStrict(),
+)
 
 private fun FakeNoiseServer.helloPayload(): JsonObject =
     SendspinJson.parseToJsonElement(clientHello ?: "").jsonObject.getValue("payload").jsonObject

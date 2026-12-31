@@ -30,7 +30,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.FilterAltOff
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.SpeakerGroup
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -63,15 +66,16 @@ import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import compose.icons.TablerIcons
 import compose.icons.tablericons.GripVertical
+import io.music_assistant.client.data.AwayPlayersMode
 import io.music_assistant.client.data.model.client.PlayerData
 import io.music_assistant.client.data.model.client.PlayerDelay
 import io.music_assistant.client.data.model.client.byId
 import io.music_assistant.client.ui.alphaOn
-import io.music_assistant.client.ui.compose.common.OverflowMenuButton
-import io.music_assistant.client.ui.compose.common.OverflowMenuOption
 import io.music_assistant.client.ui.compose.common.action.PlayerAction
 import io.music_assistant.client.ui.compose.common.boundedModalSheet
 import io.music_assistant.client.ui.compose.common.icons.NowPlayingIcon
+import io.music_assistant.client.ui.utils.OverflowMenuButton
+import io.music_assistant.client.ui.utils.OverflowMenuOption
 import io.music_assistant.client.ui.utils.SnapToHeightLayout
 import musicassistantclient.composeapp.generated.resources.Res
 import musicassistantclient.composeapp.generated.resources.cd_close
@@ -80,6 +84,9 @@ import musicassistantclient.composeapp.generated.resources.player_unavailable
 import musicassistantclient.composeapp.generated.resources.players_group_settings
 import musicassistantclient.composeapp.generated.resources.players_hide_unavailable
 import musicassistantclient.composeapp.generated.resources.players_nothing
+import musicassistantclient.composeapp.generated.resources.players_show_all
+import musicassistantclient.composeapp.generated.resources.players_show_filtered
+import musicassistantclient.composeapp.generated.resources.players_show_grouped
 import musicassistantclient.composeapp.generated.resources.players_title
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
@@ -111,6 +118,8 @@ sealed interface PlayerSheetStart {
 fun SelectPlayerSheet(
     selectedPlayer: PlayerData,
     players: List<PlayerData>,
+    // Every player id in the saved order, with the players that [players] leaves out.
+    playerOrder: List<String> = players.map { it.player.id },
     onDismissRequest: () -> Unit = {},
     onMoveToPlayer: (String) -> Unit = {},
     onReorder: (List<String>) -> Unit = {},
@@ -119,6 +128,13 @@ fun SelectPlayerSheet(
     onTransportAction: (PlayerData, PlayerAction) -> Unit = { _, _ -> },
     hideUnavailable: Boolean = false,
     onToggleHideUnavailable: () -> Unit = {},
+    showGroupedPlayers: Boolean = false,
+    onToggleShowGroupedPlayers: () -> Unit = {},
+    // Null unless the user has a player filter and full access, so the list offers no option for it.
+    showFilteredPlayers: Boolean? = null,
+    onToggleShowFilteredPlayers: () -> Unit = {},
+    awayPlayersMode: AwayPlayersMode = AwayPlayersMode.INACTIVE,
+    onShowAllPlayersAway: (Boolean) -> Unit = {},
     playerDelays: Map<String, PlayerDelay> = emptyMap(),
     onLoadPlayerDelays: (Collection<String>) -> Unit = {},
     onAdjustPlayerDelay: (String, Int) -> Unit = { _, _ -> },
@@ -156,6 +172,7 @@ fun SelectPlayerSheet(
             } else {
                 PlayerLayout(
                     players = players,
+                    playerOrder = playerOrder,
                     selectedPlayer = selectedPlayer,
                     onDismissRequest = onDismissRequest,
                     onMoveToPlayer = onMoveToPlayer,
@@ -164,6 +181,12 @@ fun SelectPlayerSheet(
                     onTransportAction = onTransportAction,
                     hideUnavailable = hideUnavailable,
                     onToggleHideUnavailable = onToggleHideUnavailable,
+                    showGroupedPlayers = showGroupedPlayers,
+                    onToggleShowGroupedPlayers = onToggleShowGroupedPlayers,
+                    showFilteredPlayers = showFilteredPlayers,
+                    onToggleShowFilteredPlayers = onToggleShowFilteredPlayers,
+                    awayPlayersMode = awayPlayersMode,
+                    onShowAllPlayersAway = onShowAllPlayersAway,
                 )
             }
         }
@@ -173,6 +196,7 @@ fun SelectPlayerSheet(
 @Composable
 private fun PlayerLayout(
     players: List<PlayerData>,
+    playerOrder: List<String>,
     selectedPlayer: PlayerData,
     onDismissRequest: () -> Unit,
     onMoveToPlayer: (String) -> Unit,
@@ -181,17 +205,46 @@ private fun PlayerLayout(
     onTransportAction: (PlayerData, PlayerAction) -> Unit,
     hideUnavailable: Boolean,
     onToggleHideUnavailable: () -> Unit,
+    showGroupedPlayers: Boolean,
+    onToggleShowGroupedPlayers: () -> Unit,
+    showFilteredPlayers: Boolean?,
+    onToggleShowFilteredPlayers: () -> Unit,
+    awayPlayersMode: AwayPlayersMode,
+    onShowAllPlayersAway: (Boolean) -> Unit,
 ) {
     Column {
         SheetHeader(title = stringResource(Res.string.players_title), onClose = onDismissRequest) {
             OverflowMenuButton(
-                options = listOf(
+                options = listOfNotNull(
                     OverflowMenuOption(
                         title = stringResource(Res.string.players_hide_unavailable),
                         icon = Icons.Default.VisibilityOff,
                         trailingIcon = Icons.Default.Check.takeIf { hideUnavailable },
                         onClick = onToggleHideUnavailable,
                     ),
+                    OverflowMenuOption(
+                        title = stringResource(Res.string.players_show_grouped),
+                        icon = Icons.Default.SpeakerGroup,
+                        trailingIcon = Icons.Default.Check.takeIf { showGroupedPlayers },
+                        onClick = onToggleShowGroupedPlayers,
+                    ),
+                    showFilteredPlayers?.let { shown ->
+                        OverflowMenuOption(
+                            title = stringResource(Res.string.players_show_filtered),
+                            icon = Icons.Default.FilterAltOff,
+                            trailingIcon = Icons.Default.Check.takeIf { shown },
+                            onClick = onToggleShowFilteredPlayers,
+                        )
+                    },
+                    awayPlayersMode.takeIf { it != AwayPlayersMode.INACTIVE }?.let { mode ->
+                        val showsAll = mode == AwayPlayersMode.SHOW_ALL
+                        OverflowMenuOption(
+                            title = stringResource(Res.string.players_show_all),
+                            icon = Icons.Default.Visibility,
+                            trailingIcon = Icons.Default.Check.takeIf { showsAll },
+                            onClick = { onShowAllPlayersAway(!showsAll) },
+                        )
+                    },
                 ),
             ) { onClick ->
                 IconButton(onClick = onClick) {
@@ -225,7 +278,7 @@ private fun PlayerLayout(
                 onReorder = { reordered, movedId ->
                     onReorder(
                         mergeReorderedPlayers(
-                            players.map { it.player.id },
+                            playerOrder,
                             reordered,
                             movedId,
                         ),
@@ -450,7 +503,7 @@ private fun PlayerSelection(
                         )
                     }
 
-                    item.mainTransport().takeIf { it.enabled }?.let { main ->
+                    item.mainTransport().takeIf { it.enabled && item.player.isSelectable }?.let { main ->
                         IconButton(onClick = { onTransportAction(item, main.action) }) {
                             Icon(
                                 imageVector = main.button.icon,
@@ -459,7 +512,7 @@ private fun PlayerSelection(
                         }
                     }
 
-                    if (item.offersGrouping) {
+                    if (item.offersGrouping && item.player.isSelectable) {
                         GroupButton(player = item, onClick = { onGroupRequest(item) })
                     }
 

@@ -39,6 +39,9 @@ sendspin-kmp scheduler (jitter buffer, timing, drift)
   under an `NSLock`.
 - The `AudioQueue` has 5 buffers of 64 KiB (`kNumberOfBuffers`, `kBufferSize`). The callback fills a buffer
   from the PCM queue, or with silence if the queue is empty.
+- A buffer gets as many packets as fit in 100 ms (`kBufferMillis`, `PCMChunker.take`), and at least one. So the
+  5 buffers hold about 500 ms for Opus (20 ms packets) and for FLAC (packets of about 100 ms). A buffer is not
+  filled to its 64 KiB: that audio must stay in the PCM queue, because an empty PCM queue gives silence.
 - `shouldPlay` is the write gate. While it is false (pause, interruption, route loss), the controller drops
   incoming packets, so a late packet cannot start the queue again.
 - `pauseSink` tears the queue down instead of `AudioQueuePause`, because a paused queue plays its old buffers
@@ -83,8 +86,12 @@ sendspin-kmp scheduler (jitter buffer, timing, drift)
 - Interruption `.began`: if the queue plays, the controller sends `pause` with source `interruption`.
   `AudioQueueSink` makes it `SinkEvent.FocusLost`.
 - Interruption `.ended`: if the controller paused for the interruption, it sends `play`
-  (`SinkEvent.FocusRegained`). It does not if `secondaryAudioShouldBeSilencedHint` is true. The controller
-  does not use `.shouldResume`, because Apple gives it as a hint only.
+  (`SinkEvent.FocusRegained`) only if all of these are true: iOS set `.shouldResume`,
+  `secondaryAudioShouldBeSilencedHint` is false, and `activatePlayback` activates the session. Otherwise
+  the controller stays paused, and the user starts playback again. iOS omits `.shouldResume` if another
+  app became the Now Playing app, or if Automatic Switching moved the headphones to another device. That
+  handoff can show as a short interruption with no route change event. The activation runs before the
+  `play`, so a refusal (`!int` from the background) starts no server stream.
 - Route change `.oldDeviceUnavailable` (headphones, Bluetooth, CarPlay): the controller stops the queue, clears
   the PCM queue and sends `pause` with source `route_loss`. iOS sends no matching end event, so the user
   starts playback again.
@@ -98,7 +105,7 @@ sendspin-kmp scheduler (jitter buffer, timing, drift)
 | `composeApp/src/iosMain/.../di/IosModule.kt` | Koin bindings of the sink and the decoder factory |
 | `iosApp/NativeAudioController.swift` | AudioQueue, PCM queue, interruption and route observers |
 | `iosApp/AudioDecoders.swift` | `AudioDecoderFactory`, `FLACLibDecoder`, `OpusLibDecoder`, `PCMPassthroughDecoder` |
-| `iosApp/PCMChunker.swift` | Cuts PCM into whole frames that fit one AudioQueue buffer |
+| `iosApp/PCMChunker.swift` | Cuts PCM into whole frames that fit one AudioQueue buffer, joins short packets for one buffer |
 | `iosApp/NowPlayingCoordinator.swift` | Audio session category and activation, Now Playing info, remote commands |
 | `iosApp/NowPlayingInfoStore.swift` | The one writer of `nowPlayingInfo` |
 | `iosApp/iosApp/iOSApp.swift` | Makes the controller and registers it with `PlatformPlayerProvider` |

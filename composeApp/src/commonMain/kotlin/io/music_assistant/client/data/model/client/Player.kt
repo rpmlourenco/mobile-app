@@ -11,6 +11,11 @@ data class Player(
     val icon: String? = null,
     /** The player passes the user-facing visibility filters: enabled, not hidden. */
     val isListed: Boolean,
+    /**
+     * The player is enabled on the server. A hidden player is enabled and not listed: a group
+     * dialog shows it only while it is a member, so that it can leave the group.
+     */
+    val isEnabled: Boolean = true,
     /** The server can currently reach the device. It drops every command while this is false. */
     val isAvailable: Boolean,
     /** The player waits for an interactive setup step. No power command can help it. */
@@ -44,6 +49,8 @@ data class Player(
     val activeSource: String? = null,
     /** The sources of the player. The queue of the player is the entry with the player id. */
     val sources: List<PlayerSource> = emptyList(),
+    /** The ids the player had before a merge. A user `player_filter` can still name one. */
+    val legacyIds: Set<String> = emptySet(),
 ) {
     /**
      * The source that plays in place of a queue, or null while a queue plays. Such a player has
@@ -55,6 +62,13 @@ data class Player(
             // A live input that the server does not list: it can only stop.
             ?: active.takeIf { URI_MARK in it }?.let { PlayerSource(id = it, passive = true) }
     }
+
+    /**
+     * The listed entry of the active source, or of the player's own queue if no source is
+     * active. Its flags tell whether the queue can pause; null when the server lists no such
+     * entry.
+     */
+    val activeSourceEntry: PlayerSource? get() = sources.firstOrNull { it.id == (activeSource ?: id) }
 
     /** The key of the position of the external source in `PlayerPositionTracker`. Not a queue id. */
     val sourcePositionKey: String get() = "source:$id"
@@ -87,8 +101,14 @@ data class Player(
      */
     val isSelectable: Boolean get() = isAvailable || needsSetup
 
+    /** False for a light, a screen, a controller or an audio input: it is no playback target. */
+    val playsAudio: Boolean get() = type.playsAudio
+
     val isGroup = type == PlayerType.GROUP
     val isGrouped = !isGroup && groupMembers?.isNotEmpty() == true
+
+    /** The id of the group player or the sync leader that this player plays along with, or null without one. */
+    val leaderId: String? get() = activeGroup ?: syncedTo
 
     /**
      * True when this player leads an ad-hoc sync group, so ungrouping it hands the
@@ -135,7 +155,7 @@ data class Player(
             icon = icon,
             volume = volumeLevel,
             volumeSliderAccessible = isVolumeSliderAccessible,
-            isMuted = currentMuteState.takeIf { canMute },
+            isMuted = volumeMuted.takeIf { canMute },
             isBound = other.groupMembers?.contains(id) == true,
             isManageable = other.staticGroupMembers?.contains(id) != true,
         )

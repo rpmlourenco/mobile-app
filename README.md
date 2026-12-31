@@ -1,8 +1,14 @@
 # Music Assistant Mobile app
 
-*Please note: this project is still under active development. The app is available on Google Play and in TestFlight.*
+*Please note: this project is still under active development.*
 
 The (official) Music Assistant Mobile app is a cross-platform client application designed for Android and iOS. Developed using Kotlin Multiplatform (KMP) and Compose Multiplatform frameworks, this project aims to provide a unified codebase for seamless music management across mobile platforms.
+
+## Get the app
+
+Android users can [get it on Google Play](https://play.google.com/store/apps/details?id=io.music_assistant.client).
+
+iOS users can [download it on the App Store](https://apps.apple.com/app/id6799323687).
 
 ## Features
 
@@ -56,11 +62,11 @@ In addition, there's some general design directions that are being observed:
 - Optimize for searching/filtering/drilling-down to smaller lists of items over large list navigation
 - Keep customization settings as close to the place they affect over maintaining a "centralized" or "global" set of customization settings
 
-## Want to try it?
+## Want to try new releases before they hit the stores?
 
-Android users can install the app from Google Play, or download the APK [for the latest release](https://github.com/music-assistant/mobile-app/releases).
+Android users can [join the beta program on Google Play](https://play.google.com/apps/testing/io.music_assistant.client), or download the APK [for the latest release](https://github.com/music-assistant/mobile-app/releases).
 
-iOS users can join [TestFlight](https://testflight.apple.com/join/AkvSDf2z).
+iOS users can [join the beta via TestFlight](https://testflight.apple.com/join/AkvSDf2z) (requires the TestFlight app).
 
 ### Configuring and using the app
 
@@ -75,6 +81,14 @@ See [ANDROID-AUTO](docs/ANDROID-AUTO.md) for:
 - the full list of supported Google Assistant voice phrases (in the car, and on the phone with the classic Google Assistant);
 - shell-based testing of `MEDIA_PLAY_FROM_SEARCH` intents;
 - known limitations.
+
+## Translation management
+
+We use Lokalise to manage the translations of the Music Assistant Mobile app.
+
+[<img src="https://github.com/lokalise/i18n-ally/raw/screenshots/lokalise-logo.png?raw=true" alt="Lokalise logo" width="275px">](https://lokalise.com)
+
+To help translate the app into your language, see https://contributors.music-assistant.io/without-code/translate/.
 
 ---
 

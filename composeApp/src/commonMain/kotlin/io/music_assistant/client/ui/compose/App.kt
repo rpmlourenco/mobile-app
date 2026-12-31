@@ -30,20 +30,22 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.music_assistant.client.api.ServiceClient
 import io.music_assistant.client.data.model.server.MIN_SERVER_SCHEMA_VERSION
+import io.music_assistant.client.discovery.HomeDetector
 import io.music_assistant.client.ui.BackgroundRestrictionViewModel
 import io.music_assistant.client.ui.SchemaVersionWarningViewModel
 import io.music_assistant.client.ui.SchemaWarning
 import io.music_assistant.client.ui.compose.common.ProvideDislikeSupport
 import io.music_assistant.client.ui.compose.common.ProvideGrantedScopes
 import io.music_assistant.client.ui.compose.common.ProvidePlayMediaSupport
+import io.music_assistant.client.ui.compose.common.ProvideTapSettings
 import io.music_assistant.client.ui.compose.common.dismissKeyboardOnTap
-import io.music_assistant.client.ui.compose.common.items.ProvideClickActionPrefs
+import io.music_assistant.client.ui.compose.common.items.ProvideProviderMenu
 import io.music_assistant.client.ui.compose.nav.exitApp
 import io.music_assistant.client.ui.theme.AccentColor
 import io.music_assistant.client.ui.theme.AppTheme
 import io.music_assistant.client.ui.theme.SystemAppearance
 import io.music_assistant.client.ui.theme.ThemeViewModel
-import io.music_assistant.client.ui.theme.isSystemInDarkTheme
+import io.music_assistant.client.ui.theme.isDark
 import io.music_assistant.client.ui.utils.DeviceChrome
 import io.music_assistant.client.ui.utils.LocalDeviceChrome
 import musicassistantclient.composeapp.generated.resources.Res
@@ -65,12 +67,21 @@ import org.koin.core.annotation.KoinExperimentalAPI
 @Composable
 private fun AppLifecycleObserver() {
     val serviceClient: ServiceClient = koinInject()
+    val homeDetector: HomeDetector = koinInject()
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_START -> serviceClient.onAppForeground()
-                Lifecycle.Event.ON_STOP -> serviceClient.onAppBackground()
+                Lifecycle.Event.ON_START -> {
+                    serviceClient.onAppForeground()
+                    homeDetector.setForeground(true)
+                }
+
+                Lifecycle.Event.ON_STOP -> {
+                    serviceClient.onAppBackground()
+                    homeDetector.setForeground(false)
+                }
+
                 else -> {}
             }
         }
@@ -91,8 +102,9 @@ fun App(deviceChrome: DeviceChrome = DeviceChrome.None) {
     AppLifecycleObserver()
     val themeViewModel = koinViewModel<ThemeViewModel>()
     val accent = themeViewModel.accentColor.collectAsStateWithLifecycle(AccentColor.DEFAULT)
-    val darkTheme = isSystemInDarkTheme()
-    SystemAppearance(isDarkTheme = darkTheme)
+    val theme by themeViewModel.theme.collectAsStateWithLifecycle()
+    val darkTheme = theme.isDark()
+    SystemAppearance(theme)
     ProvideDynamicTypeFontScale {
         AppTheme(darkTheme = darkTheme, accent = accent.value) {
             // Paint a themed background behind everything so the (light) platform window background
@@ -105,10 +117,12 @@ fun App(deviceChrome: DeviceChrome = DeviceChrome.None) {
             ) {
                 CompositionLocalProvider(LocalDeviceChrome provides deviceChrome) {
                     ProvideGrantedScopes {
-                        ProvideDislikeSupport {
-                            ProvidePlayMediaSupport {
-                                ProvideClickActionPrefs {
-                                    TopLevelNavRoot()
+                        ProvideProviderMenu {
+                            ProvideDislikeSupport {
+                                ProvidePlayMediaSupport {
+                                    ProvideTapSettings {
+                                        TopLevelNavRoot()
+                                    }
                                 }
                             }
                         }
